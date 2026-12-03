@@ -144,7 +144,7 @@ try {
     } elseif ($Mode -eq 'Inspect') {
         $xml = Read-HwpMarkup $hwp
         $xml.Save((Join-Path $output 'document.xml'))
-        [IO.File]::WriteAllText((Join-Path $output 'document.txt'), [string]$hwp.GetTextFile('TEXT',''), [Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText((Join-Path $output 'document.txt'), (Get-HwpTextExport $hwp 'TEXT' ''), [Text.UTF8Encoding]::new($false))
         $fields = foreach ($name in ([string]$hwp.GetFieldList(1,0)).Split([char]2)) {
             if ($name) { [ordered]@{name=$name; text=(Get-FieldValue $hwp $name)} }
         }

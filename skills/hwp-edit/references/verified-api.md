@@ -167,6 +167,15 @@ Re-verifying on a new build (machine setup step 3): run every probe in `scripts/
 - Manual: `HwpAutomation_2504` InsertPicture; `ParameterSetTable_2504` § 105 ShapeObject.
 - UI: 그림 [입력-그림] (Ctrl+N,I), then the size in the picture's properties.
 
+### IsTrackChange, TrackChangeApplyAll (tracked changes)
+
+- Call: `$Hwp.IsTrackChange = $false` (read/write property; reads back `1`/`0`); `$Hwp.HAction.Run('TrackChangeApplyAll')`.
+- Observed: `Read-HwpMarkup` shows no tracked-change marks at all; observe them by saving an HWPX copy and counting `<hp:insertBegin>`/`<hp:deleteBegin>` in `Contents/section0.xml` and `<hh:trackChanges>` in `header.xml`. Tracking state is bit 1 of `<hh:trackchageConfig flags>` (spelled so in HWPX): 56 → 57 when turned on, 61 → 60 when turned off. Turning tracking off leaves existing marks in place. `TrackChangeApplyAll` returned `False` yet removed every insert/delete mark and the `trackChanges` records, keeping the displayed final text unchanged; text typed afterwards created no new marks. A document saved with marks still pending is what prompts Hancom's tracked-change dialog on save.
+- verified: 11.0.0.9166, 2026-12-03
+- Probe: `scripts/probes/track-change.ps1`
+- Manual: `HwpAutomation_2504` IsTrackChange; `ActionTable_2504` TrackChangeApplyAll (변경추적: 문서에서 변경내용 모두 적용).
+- UI: 변경 내용 추적 [검토-변경 내용 추적] (on/off); 문서의 모든 변경 내용 적용 [검토-적용-문서에서 변경 내용 모두 적용].
+
 ### CreatePageImage
 
 - Call: `$Hwp.CreatePageImage('<file>.bmp', pageIndex, dpi, 24, 'bmp')` after `Run('MoveDocEnd')`.

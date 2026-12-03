@@ -109,12 +109,22 @@ function Open-HwpDocument($Hwp, [string]$Path, [string]$Format) {
     if (-not $Hwp.Open($Path,$Format,'lock:false;forceopen:true;suspendpassword:true;versionwarning:false')) { throw "$Format open failed: $Path" }
 }
 
+function Get-HwpTextExport($Hwp, [string]$Format, [string]$Option = '') {
+    # GetTextFile exports to a non-HWP format. On a document that has used
+    # 변경 내용 추적, Hancom first asks "선택한 파일 형식으로 저장할까요?" [저장(Y)/취소(N)],
+    # which blocks a hidden automation process. The export is read-only, so answer
+    # that one prompt with Yes/OK for the duration of the call and restore the mode.
+    $old = $Hwp.SetMessageBoxMode(0x10010)
+    try { return [string]$Hwp.GetTextFile($Format, $Option) }
+    finally { [void]$Hwp.SetMessageBoxMode($old) }
+}
+
 function Read-HwpMarkup($Hwp) {
     # The open document as HWPML; task scripts and probes read shapes and structure back from it.
     $xml = New-Object Xml.XmlDocument
     $xml.PreserveWhitespace = $true
     $xml.XmlResolver = $null
-    $xml.LoadXml([string]$Hwp.GetTextFile('HWPML2X',''))
+    $xml.LoadXml((Get-HwpTextExport $Hwp 'HWPML2X' ''))
     return ,$xml
 }
 
