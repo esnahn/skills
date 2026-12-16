@@ -10,6 +10,39 @@ public static extern uint GetWindowThreadProcessId(System.IntPtr hWnd, out uint 
 '@
 }
 
+if (-not ('HwpEdit.Focus' -as [type])) {
+    Add-Type -Namespace HwpEdit -Name Focus -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr hWnd);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindow(System.IntPtr hWnd);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr hWnd, out uint processId);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+'@
+}
+
+function Test-HwpHasForeground([int]$HwpProcessId) {
+    [uint32]$ownerPid = 0
+    [void][HwpEdit.Focus]::GetWindowThreadProcessId([HwpEdit.Focus]::GetForegroundWindow(), [ref]$ownerPid)
+    return ($ownerPid -eq $HwpProcessId)
+}
+
+function Restore-HwpForeground([IntPtr]$Previous) {
+    # Starting Hancom through COM shows and activates its window before it can be hidden, and hiding it
+    # hands the focus to some other window. The caller gives it back to the window the user had, and only
+    # when our own Hancom took it (Test-HwpHasForeground before hiding).
+    if ($Previous -eq [IntPtr]::Zero -or -not [HwpEdit.Focus]::IsWindow($Previous)) { return }
+    $current = [HwpEdit.Focus]::GetForegroundWindow()
+    if ($current -eq $Previous) { return }
+    [uint32]$ownerPid = 0
+    $thread = [HwpEdit.Focus]::GetWindowThreadProcessId($current, [ref]$ownerPid)
+    # SetForegroundWindow from a background process works while attached to the foreground thread's input.
+    $self = [HwpEdit.Focus]::GetCurrentThreadId()
+    $attached = ($thread -ne 0 -and $thread -ne $self -and [HwpEdit.Focus]::AttachThreadInput($self, $thread, $true))
+    try { [void][HwpEdit.Focus]::SetForegroundWindow($Previous) }
+    finally { if ($attached) { [void][HwpEdit.Focus]::AttachThreadInput($self, $thread, $false) } }
+}
+
 function Assert-HwpAutomationHost {
     if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitProcess -or
         -not [Environment]::UserInteractive -or [Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0 -or
@@ -70,6 +103,7 @@ function Test-OwnedHwpAlive($Owner) {
 
 function Start-OwnedHwp {
     $before = Get-HwpProcessTable
+    $previousForeground = [HwpEdit.Focus]::GetForegroundWindow()
     try { $hwp = New-Object -ComObject HWPFrame.HwpObject }
     catch { throw "Starting Hancom through COM failed (is HWPFrame.HwpObject registered? see security-module.md): $($_.Exception.Message)" }
     try {
@@ -88,6 +122,10 @@ function Start-OwnedHwp {
         if ($before.ContainsKey([int]$processId)) {
             throw "COM returned a preexisting Hancom process ($processId); it was left untouched."
         }
+        # A process started by this call: hide its window at once, then return the focus it took.
+        $tookFocus = Test-HwpHasForeground ([int]$processId)
+        $window.Visible = $false
+        if ($tookFocus) { Restore-HwpForeground $previousForeground }
         $process = Get-Process -Id $processId
         if ($process.ProcessName -notin @('Hwp','Hwp64')) { throw "Unexpected COM server process: $($process.ProcessName)" }
         # The build that verified facts are tagged with (references/verified-api.md).
