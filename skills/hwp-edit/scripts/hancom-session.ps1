@@ -202,6 +202,20 @@ function Get-HwpTextExport($Hwp, [string]$Format, [string]$Option = '') {
     finally { [void]$Hwp.SetMessageBoxMode($old) }
 }
 
+function Export-HwpBlock($Hwp, [string]$Format = 'HWPML2X') {
+    # The selected block as a document string: 'HWPML2X' (XML text that can be edited) or 'HWP' (base64).
+    # Unlike Copy/Paste it does not touch the system clipboard. Insert it with Import-HwpBlock.
+    $data = Get-HwpTextExport $Hwp $Format 'saveblock'
+    if ([string]::IsNullOrEmpty($data)) { throw 'Export-HwpBlock: no block is selected.' }
+    return $data
+}
+
+function Import-HwpBlock($Hwp, [string]$Data, [string]$Format = 'HWPML2X') {
+    # Inserts a block from Export-HwpBlock at the caret; its paragraphs keep their paragraph and
+    # character shapes (existing shape IDs are reused).
+    if ([int]$Hwp.SetTextFile($Data, $Format, 'insertfile') -ne 1) { throw "Import-HwpBlock: SetTextFile($Format) failed." }
+}
+
 function ConvertFrom-HwpTextReference([string]$Text) {
     # The TEXT export writes some characters as numeric references ("•" as "&#8226;"); restore them.
     return [regex]::Replace($Text, '&#(\d+);', { param($m) [char]::ConvertFromUtf32([int]$m.Groups[1].Value) })

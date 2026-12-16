@@ -11,7 +11,7 @@ The verification callback must independently re-locate the targets and check the
 When an edit adds, removes, or reorders paragraphs, paragraph numbers below the change shift:
 
 1. Edit from the bottom of the document upward, so the paragraph numbers of targets not yet reached stay valid.
-2. To rebuild a block (for example a list whose items change), build the new block right after the old one by copying template paragraphs from the old block and pasting them (verified-api.md, Copying and pasting paragraphs); each copy keeps its template's paragraph and character shapes. Fill the new paragraphs, then delete the old block. Re-locate paragraphs by text after each structural step.
+2. To rebuild a block (for example a list whose items change), build the new block right after the old one from template paragraphs of the old block: export each template with `Export-HwpBlock` as HWPML, set its `CHAR` text in the XML, and insert it with `Import-HwpBlock` (verified-api.md, Moving blocks without the clipboard); each copy keeps its template's paragraph and character shapes and bullet. Do not use Copy/Paste, which overwrite the user's clipboard. Then delete the old block. Re-locate paragraphs by text after each structural step.
 3. For a paragraph that mixes character sizes, set the sizes explicitly after retyping it (verified-api.md, CharShape).
 
 ## Unnamed, merged, and nested cells

@@ -13,7 +13,7 @@ Find a COM name here, then read its `###` entry under Entries. A name that is no
 | `Cancel`, `Delete`, `GetTextFile('TEXT','saveblock')`, `MoveDocBegin`, `MoveLeft`, `MoveListBegin`, `MoveSelDocEnd`, `MoveSelListEnd`, `SelectText` | Selecting and deleting ranges |
 | `CellBorderFill`, `HCellBorderFill` | CellBorderFill |
 | `CharShape`, `HCharShape` | CharShape |
-| `Copy`, `Paste`, `SetPos` | Copying and pasting paragraphs |
+| `Export-HwpBlock`, `Import-HwpBlock`, `SetTextFile`, `SetPos` | Moving blocks without the clipboard |
 | `CreatePageImage` | CreatePageImage |
 | `CreateAction`, `CreateItemArray`, `HTableCreation`, `MoveDocEnd`, `TableCreate`, `TableLowerCell` | TableCreate |
 | `GetFieldList`, `SetCurFieldName` | SetCurFieldName |
@@ -185,16 +185,14 @@ Re-verifying on a new build (machine setup step 3): `hwp-probe.ps1 -All -OutputP
 - Manual: `HwpAutomation_2504` SelectText, GetTextFile (`saveblock`: the selected block only; not while an object is selected); `ActionTable_2504` (MoveSelDocEnd, MoveListBegin, MoveSelListEnd, Delete, MoveLeft, Cancel).
 - UI: 블록 설정 (F3, or drag), then Delete; 블록 해제 (Esc).
 
-### Copying and pasting paragraphs (Copy, Paste)
+### Moving blocks without the clipboard (Export-HwpBlock, Import-HwpBlock)
 
-- Call: `$Hwp.SelectText(p, 0, p + 1, 0)` (paragraph p with its paragraph end), `Run('Copy')`, `Run('Cancel')`, `$Hwp.SetPos(0, q, 0)`, `Run('Paste')`.
-- Observed: the copy goes in as a new paragraph before paragraph q and keeps the source paragraph's paragraph shape and character shapes. On a real document `Copy` now and then returned `False`; waiting briefly (300 ms) and running it again succeeded, so check its return value and retry a few times before failing. `SelectText(p, 0, p, 9999)` does not clamp the end to the paragraph end: it selects nothing (`saveblock` is empty; the return value differs by build, see Selecting and deleting ranges); use `Select-HwpParagraphText` (Calling from PowerShell) to select a paragraph's text.
-- Use: building a block of new paragraphs from template paragraphs (native-edit.md, Restructuring a block).
-- Caution: `Copy` and `Paste` go through the system clipboard. In one `-All` run on 12.0.0.4645 (2026-12-16) `Paste` returned False and nothing was pasted; the next three runs passed. Check the pasted paragraph (as the probe does) and retry once before treating the failure as real.
-- verified: 11.0.0.9166, 2026-12-16 (on a real document); 12.0.0.4645, 2026-12-16 (probe: the copy kept paragraph shape and character shape, the paragraph after it kept its own, and `Copy` succeeded on the first attempt)
-- Probe: `scripts/probes/copy-paste-paragraph.ps1`
-- Manual: `ActionTable_2504` (Copy, Paste); `HwpAutomation_2504` SelectText, SetPos.
-- UI: 복사하기 [편집-복사하기] (Ctrl+C); 붙이기 [편집-붙이기] (Ctrl+V).
+- Call: `$Hwp.SelectText(p, 0, p + 1, 0)` (paragraph p with its paragraph end), `$data = Export-HwpBlock $Hwp 'HWPML2X'`, `Run('Cancel')`, `$Hwp.SetPos(0, q, 0)`, `Import-HwpBlock $Hwp $data 'HWPML2X'`. The helpers (`hancom-session.ps1`) wrap `GetTextFile(format, 'saveblock')` and `SetTextFile(data, format, 'insertfile')`; the format is `'HWPML2X'` (UTF-16 XML text) or `'HWP'` (base64 of the binary).
+- Observed: the block goes in as new paragraphs before paragraph q and keeps the source's paragraph shape, character shapes per run, and bullet (`○`). `HWPML2X` reuses the existing shape IDs, so the shape lists do not grow. `HWP` gave the copy a new paragraph shape with the same content under a new ID in the probe document (not in the real HWPX), so prefer `HWPML2X`. An HWPML block can be edited as XML before it goes in (for example `CHAR` text), so a template paragraph can be filled before insertion. `SetTextFile` returns 1 on success. The system clipboard is not touched. `SelectText(p, 0, p, 9999)` does not clamp the end to the paragraph end: it selects nothing (`saveblock` is empty; the return value differs by build, see Selecting and deleting ranges); use `Select-HwpParagraphText` (Calling from PowerShell) to select a paragraph's text.
+- Use: building a block of new paragraphs from template paragraphs (native-edit.md, Restructuring a block). Do not use `Copy`/`Paste` for this: they go through the system clipboard, overwrite what the user copied, and `Paste` once returned False with nothing pasted in a probe run on 12.0.0.4645.
+- verified: 12.0.0.4645, 2026-12-16 (probe, both formats; and on a copy of a real HWPX with a bulleted paragraph: both formats kept the bullet and shapes, shape-list sizes unchanged, edited HWPML text inserted)
+- Probe: `scripts/probes/block-transfer.ps1`
+- Manual: `HwpAutomation_2504` GetTextFile (`saveblock`), SetTextFile (`insertfile`), SelectText, SetPos.
 
 ### InsertPicture
 
