@@ -1,6 +1,7 @@
 ﻿# Pre-flight lint of a task script (dot-source this file). hwp-edit.ps1 runs it on -TaskScript before
-# starting Hancom; -Mode Lint runs it alone. Each finding is a problem to fix in the task script, or a
-# COM name to record in references/verified-api.md before using it.
+# starting Hancom; -Mode Lint runs it alone. Errors are problems to fix in the task script and stop the run.
+# Warnings name COM members with no entry in references/verified-api.md: allowed (the ledger does not cover
+# every feature yet), but unverified, so check their effect and record them once they are confirmed.
 Set-StrictMode -Version Latest
 
 function Get-HwpLedgerNames([string]$LedgerPath) {
@@ -60,6 +61,6 @@ function Test-HwpTaskScript([string]$Path) {
         }
     }
     $missing = @($unlisted | Where-Object { -not $known.Contains($_) -and $_ -ine 'GetTextFile' })
-    if ($missing.Count) { $findings.Add("No ledger entry (verified-api.md Index) for: $($missing -join ', '). Look each up, probe it, and record it before use.") }
-    return ,$findings
+    $warnings = @(if ($missing.Count) { "Unverified (no verified-api.md Index entry): $($missing -join ', '). Check their effect in Test-HwpEdit and record them once confirmed." })
+    return [pscustomobject]@{ Errors = @($findings); Warnings = $warnings }
 }

@@ -109,12 +109,13 @@ $pageNumbers = @(foreach ($item in @($Pages | Where-Object { $_ })) {
 if ($Mode -in @('Edit','Create','Lint')) {
     # Pre-flight lint, before Hancom starts (task-lint.ps1).
     if (-not $TaskScript) { throw "$Mode requires TaskScript defining Invoke-HwpEdit and Test-HwpEdit." }
-    $lintFindings = Test-HwpTaskScript (Resolve-Path -LiteralPath $TaskScript).Path
+    $lint = Test-HwpTaskScript (Resolve-Path -LiteralPath $TaskScript).Path
+    foreach ($warning in $lint.Warnings) { [Console]::Error.WriteLine("Warning: $warning") }
     if ($Mode -eq 'Lint') {
-        if ($lintFindings.Count) { $lintFindings | ForEach-Object { [Console]::Error.WriteLine($_) }; exit 1 }
+        if ($lint.Errors.Count) { $lint.Errors | ForEach-Object { [Console]::Error.WriteLine($_) }; exit 1 }
         Write-Output 'Task script lint passed; Hancom was not started.'; return
     }
-    if ($lintFindings.Count) { throw "Task script lint failed; fix these before running (Hancom was not started):`n$($lintFindings -join "`n")" }
+    if ($lint.Errors.Count) { throw "Task script lint failed; fix these before running (Hancom was not started):`n$($lint.Errors -join "`n")" }
 }
 $plan = $null
 if ($Mode -in @('Fill','ValidatePlan')) { $plan = Read-Plan $PlanPath }
