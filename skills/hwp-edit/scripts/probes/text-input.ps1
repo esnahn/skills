@@ -19,6 +19,7 @@ function Invoke-HwpProbe {
     Add-ProbeText 'fourth'
 
     $paragraphs = @((Read-HwpXmlDocument $Hwp).SelectNodes('//BODY/SECTION/P'))
+    $plain = Get-HwpTextExport $Hwp 'TEXT' ''
     return [ordered]@{
         runReturned = [ordered]@{ BreakLine = [bool]$line; BreakPara = [bool]$para; InsertFixedWidthSpace = [bool]$fixed; InsertNonBreakingSpace = [bool]$nonBreaking; BreakPage = [bool]$page }
         paragraphs = @($paragraphs | ForEach-Object {
@@ -29,6 +30,13 @@ function Invoke-HwpProbe {
             }
         })
         pageCount = [int]$Hwp.PageCount
-        plainText = [string]$Hwp.GetTextFile('TEXT','')
+        plainText = $plain
+        checks = [ordered]@{
+            everyRunReturned = ([bool]$line -and [bool]$para -and [bool]$fixed -and [bool]$nonBreaking -and [bool]$page)
+            breakLineStaysInParagraph = ($paragraphs.Count -eq 3 -and $paragraphs[0].SelectNodes('.//LINEBREAK').Count -eq 1)
+            textExportDropsLineBreak = ($plain -like 'firstsecond*')
+            specialSpacesAreElements = ($paragraphs.Count -eq 3 -and $null -ne $paragraphs[1].SelectSingleNode('.//FWSPACE') -and $null -ne $paragraphs[1].SelectSingleNode('.//NBSPACE'))
+            breakPageMarksParagraph = ($paragraphs.Count -eq 3 -and $paragraphs[2].GetAttribute('PageBreak') -ceq 'true' -and [int]$Hwp.PageCount -eq 2)
+        }
     }
 }

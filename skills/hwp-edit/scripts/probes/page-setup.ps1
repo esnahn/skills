@@ -27,5 +27,11 @@ function Invoke-HwpProbe {
         left = $margin.GetAttribute('Left'); right = $margin.GetAttribute('Right')
         top = $margin.GetAttribute('Top'); bottom = $margin.GetAttribute('Bottom')
         header = $margin.GetAttribute('Header'); footer = $margin.GetAttribute('Footer'); gutter = $margin.GetAttribute('Gutter')
+        checks = [ordered]@{
+            executeReturned = [bool]$returned
+            blankDocumentDefaults = ($null -ne $before.SelectSingleNode("./PAGEMARGIN[@Left='8504'][@Right='8504'][@Top='5668'][@Bottom='4252'][@Header='4252'][@Footer='4252']"))
+            valuesStoredExactly = ($after.GetAttribute('Width') -ceq '59528' -and $after.GetAttribute('Height') -ceq '84186' -and
+                $null -ne $after.SelectSingleNode("./PAGEMARGIN[@Left='5669'][@Right='5669'][@Top='4252'][@Bottom='4252'][@Header='2835'][@Footer='2835'][@Gutter='0']"))
+        }
     }
 }

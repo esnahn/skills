@@ -83,5 +83,17 @@ function Invoke-HwpProbe {
             prev = $margin.GetAttribute('Prev'); next = $margin.GetAttribute('Next')
             lineSpacing = $margin.GetAttribute('LineSpacing'); lineSpacingType = $margin.GetAttribute('LineSpacingType')
         }
+        checks = [ordered]@{
+            executeReturned = [bool]$returned
+            alignAndFlags = ($shape.GetAttribute('Align') -ceq 'Distribute' -and $shape.GetAttribute('Condense') -ceq '50' -and
+                $shape.GetAttribute('WidowOrphan') -ceq 'true' -and $shape.GetAttribute('BreakNonLatinWord') -ceq 'true')
+            marginsStoredUnchanged = ($margin.GetAttribute('Left') -ceq '2000' -and $margin.GetAttribute('Right') -ceq '3000' -and
+                $margin.GetAttribute('Prev') -ceq '400' -and $margin.GetAttribute('Next') -ceq '1600' -and
+                $margin.GetAttribute('LineSpacing') -ceq '165' -and $margin.GetAttribute('LineSpacingType') -ceq 'Percent')
+            lineWrapValues = ($lineWrap['line wrap 0'] -ceq 'Break' -and $lineWrap['line wrap 1'] -ceq 'Squeeze' -and $lineWrap['line wrap 2'] -ceq '')
+            bulletSetAndCleared = ([int]$headingAfterBulletAction -eq 3 -and $clearedShape.GetAttribute('HeadingType') -ceq 'None')
+            hangingIndentStored = ($hangingShape.SelectSingleNode('./PARAMARGIN').GetAttribute('Indent') -ceq '-3964')
+            breakNonLatinWordZeroIsFalse = ($hangingShape.GetAttribute('BreakNonLatinWord') -ceq 'false')
+        }
     }
 }

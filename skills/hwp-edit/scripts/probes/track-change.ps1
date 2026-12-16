@@ -1,4 +1,4 @@
-function Invoke-HwpProbe {
+﻿function Invoke-HwpProbe {
     param($Hwp)
     # Tracked changes (변경 내용 추적): the IsTrackChange property and the
     # TrackChangeApplyAll action. Read-HwpXmlDocument does not show tracked-change
@@ -49,5 +49,14 @@ function Invoke-HwpProbe {
     $obs.afterTypingOff = Get-TcState
     foreach ($k in @($obs.Keys)) { if ($obs[$k] -is [System.Collections.IDictionary]) { $t = $obs[$k].text; $obs[$k].text = if ($t.Length -gt 80) { $t.Substring($t.Length - 80) } else { $t } } }
     Remove-Item -Recurse -Force $script:TcProbeDir
+    function Test-TcFlag([string]$Config) { $m = [regex]::Match($Config, 'flags="(\d+)"'); return ($m.Success -and ([int]$m.Groups[1].Value -band 1) -eq 1) }
+    $obs.checks = [ordered]@{
+        trackingOnSetsFlagBit = ($obs.initial.isTrackChange -ceq '1' -and (Test-TcFlag $obs.initial.config))
+        editsUnderTrackingLeaveMarks = ($obs.initial.insertBegin -ge 1 -and $obs.initial.deleteBegin -ge 1 -and $obs.initial.records -ne '')
+        trackingOffKeepsMarks = ($obs.afterOff.isTrackChange -ceq '0' -and -not (Test-TcFlag $obs.afterOff.config) -and $obs.afterOff.insertBegin -ge 1)
+        applyAllReturnsFalse = ($obs.run_ApplyAll -ceq 'False')
+        applyAllRemovesMarksKeepsText = ($obs.afterApplyAll.insertBegin -eq 0 -and $obs.afterApplyAll.deleteBegin -eq 0 -and $obs.afterApplyAll.records -ceq '' -and $obs.afterApplyAll.text -ceq $obs.afterOff.text)
+        typingAfterOffAddsNoMarks = ($obs.afterTypingOff.insertBegin -eq 0 -and $obs.afterTypingOff.text -like '*omega*')
+    }
     return $obs
 }

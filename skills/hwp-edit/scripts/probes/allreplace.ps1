@@ -7,7 +7,7 @@ function Invoke-HwpProbe {
     $insert.Text = 'alpha beta alpha'
     $Hwp.HAction.Execute('InsertText', $insert.HSet) | Out-Null
 
-    function Get-ProbeText { ([string]$Hwp.GetTextFile('TEXT','')).Trim() }
+    function Get-ProbeText { (Get-HwpTextExport $Hwp 'TEXT' '').Trim() }
     function Invoke-ProbeReplace([string]$Find, [string]$Replace, [string]$Cursor) {
         if ($Cursor -eq 'start') { $Hwp.MovePos(2,0,0) | Out-Null } else { $Hwp.MovePos(3,0,0) | Out-Null }
         $set = $Hwp.HParameterSet.HFindReplace
@@ -22,9 +22,12 @@ function Invoke-HwpProbe {
         Invoke-ProbeReplace 'delta' 'beta' 'end'       # one hit, cursor at document end
         Invoke-ProbeReplace 'zzz' 'yyy' 'start'        # no hit
     )
+    $applied = ((Get-ProbeText) -ceq 'gamma beta gamma')
+    $differ = (@($cases | ForEach-Object { $_.returned } | Select-Object -Unique).Count -gt 1)
     return [ordered]@{
         cases = $cases
-        allReplacementsApplied = ((Get-ProbeText) -ceq 'gamma beta gamma')
-        returnValuesDiffer = (@($cases | ForEach-Object { $_.returned } | Select-Object -Unique).Count -gt 1)
+        allReplacementsApplied = $applied
+        returnValuesDiffer = $differ
+        checks = [ordered]@{ everyOccurrenceReplaced = $applied; returnValueFollowsCursorNotResult = $differ }
     }
 }

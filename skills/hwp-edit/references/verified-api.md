@@ -8,14 +8,14 @@ Find a COM name here, then read its `###` entry under Entries. A name that is no
 
 | COM name | Entry |
 |---|---|
-| `AllReplace`, `HFindReplace` | AllReplace |
-| `BreakLine`, `BreakPage`, `BreakPara`, `InsertFixedWidthSpace`, `InsertNonBreakingSpace`, `InsertText`, `HInsertText` | Text input and breaks |
+| `AllReplace`, `HFindReplace`, `MovePos` | AllReplace |
+| `BreakLine`, `BreakPage`, `BreakPara`, `InsertFixedWidthSpace`, `InsertNonBreakingSpace`, `InsertText`, `HInsertText`, `PageCount` | Text input and breaks |
 | `Cancel`, `Delete`, `GetTextFile('TEXT','saveblock')`, `MoveDocBegin`, `MoveLeft`, `MoveListBegin`, `MoveSelDocEnd`, `MoveSelListEnd`, `SelectText` | Selecting and deleting ranges |
 | `CellBorderFill`, `HCellBorderFill` | CellBorderFill |
 | `CharShape`, `HCharShape` | CharShape |
 | `Copy`, `Paste`, `SetPos` | Copying and pasting paragraphs |
 | `CreatePageImage` | CreatePageImage |
-| `CreateAction`, `CreateItemArray`, `MoveDocEnd`, `TableCreate`, `TableLowerCell` | TableCreate |
+| `CreateAction`, `CreateItemArray`, `HTableCreation`, `MoveDocEnd`, `TableCreate`, `TableLowerCell` | TableCreate |
 | `GetFieldList`, `SetCurFieldName` | SetCurFieldName |
 | `InsertPicture` | InsertPicture |
 | `IsTrackChange`, `TrackChangeApplyAll` | IsTrackChange, TrackChangeApplyAll |
@@ -33,7 +33,7 @@ Find a COM name here, then read its `###` entry under Entries. A name that is no
 When an edit relies on an action, parameter set, or COM member with no entry here for the current build:
 
 1. Look it up in the installed manuals (machine setup, [api-sources.md](api-sources.md)): action in `ActionTable_2504`, items in `ParameterSetTable_2504`, member in `HwpAutomation_2504` or the installed type library.
-2. Write `scripts/probes/<feature>.ps1` defining `Invoke-HwpProbe -Hwp`, which builds what it needs (text, a table) with generic sample content on the blank document the probe runner provides, exercises the feature, and returns one ordered dictionary of observations. Keep it small and ASCII where possible, so it reruns on any machine. Follow the shape of the existing probes: helpers as named functions with typed parameters (`function Add-ProbeText([string]$Text)`), every COM call whose result is not used piped to `Out-Null`, and COM return values cast with `[bool]` before they go into the dictionary. A probe that called a scriptblock instead (`& $insert 'x'`) failed with "Unable to cast Int32 to String"; the cause was not pinned down.
+2. Write `scripts/probes/<feature>.ps1` defining `Invoke-HwpProbe -Hwp`, which builds what it needs (text, a table) with generic sample content on the blank document the probe runner provides, exercises the feature, and returns one ordered dictionary of observations. Keep it small and ASCII where possible, so it reruns on any machine, and save it, like every script in the skill, as UTF-8 with BOM (Windows PowerShell 5.1 misreads Korean without one). Follow the shape of the existing probes: helpers as named functions with typed parameters (`function Add-ProbeText([string]$Text)`), every COM call whose result is not used piped to `Out-Null`, and COM return values cast with `[bool]` before they go into the dictionary. A probe that called a scriptblock instead (`& $insert 'x'`) failed with "Unable to cast Int32 to String"; the cause was not pinned down. Put the expected observations, the ones this entry records, in a `checks` dictionary of Booleans inside the result: the runner fails the probe and lists `failedChecks` when any is false, so `ok: true` means the recorded behaviour still holds, not just that nothing threw. Read text with `Get-HwpTextExport`, never `GetTextFile` directly (native-edit.md).
 3. Run it:
 
    ```powershell
@@ -46,7 +46,7 @@ When an edit relies on an action, parameter set, or COM member with no entry her
 
 Recording is done when the probe file exists, its JSON reports `ok: true` on the current build, and the entry names that build.
 
-Re-verifying on a new build (machine setup step 3): run every probe in `scripts/probes/`, append the build to entries whose observations still hold, and rewrite entries whose observations changed.
+Re-verifying on a new build (machine setup step 3): `hwp-probe.ps1 -All -OutputPath <scratch folder>` runs every probe in `scripts/probes/`; append the build to entries whose probes pass, and for a probe whose `failedChecks` lists a check, read its result, rewrite the entry and the check for what this build does, and note the difference by build. A failure with no `hancomBuild` happened while starting Hancom; `errorDetail` holds the position and stack trace.
 
 ## Calling from PowerShell
 
@@ -60,7 +60,7 @@ Re-verifying on a new build (machine setup step 3): run every probe in `scripts/
 
 ### AllReplace
 
-- Call: `$set = $Hwp.HParameterSet.HFindReplace; $Hwp.HAction.GetDefault('AllReplace', $set.HSet)`; set `FindString`, `ReplaceString`, `IgnoreMessage = 1`, `Direction = 2` (whole document); then `$Hwp.HAction.Execute('AllReplace', $set.HSet)`.
+- Call: `$set = $Hwp.HParameterSet.HFindReplace; $Hwp.HAction.GetDefault('AllReplace', $set.HSet)`; set `FindString`, `ReplaceString`, `IgnoreMessage = 1`, `Direction = 2` (whole document); then `$Hwp.HAction.Execute('AllReplace', $set.HSet)`. The probe places the cursor with `$Hwp.MovePos(2, 0, 0)` (document start) or `MovePos(3, 0, 0)` (document end).
 - Observed: every occurrence is replaced regardless of cursor position. The return value follows the cursor, not the result: from the document start it returned `False` even after replacing; from the document end it returned `True`; with no occurrence it returned `False`. Confirm success by counting occurrences in `GetTextFile('TEXT','')` before and after.
 - verified: 11.0.0.9166, 2026-11-25; 12.0.0.4645, 2026-12-16
 - Probe: `scripts/probes/allreplace.ps1`
@@ -70,7 +70,7 @@ Re-verifying on a new build (machine setup step 3): run every probe in `scripts/
 ### Text input and breaks (InsertText, BreakLine, BreakPara, BreakPage, special spaces)
 
 - Call: `HInsertText.Text` with `InsertText`; `$Hwp.HAction.Run('BreakLine' | 'BreakPara' | 'BreakPage' | 'InsertFixedWidthSpace' | 'InsertNonBreakingSpace')`.
-- Observed: `BreakLine` puts `<LINEBREAK/>` inside the paragraph, which `GetTextFile('TEXT','')` drops (the two lines run together). `BreakPara` starts a paragraph that inherits the current char and paragraph shape. `BreakPage` starts a paragraph marked `PageBreak="true"`. `InsertFixedWidthSpace` and `InsertNonBreakingSpace` put `<FWSPACE/>` and `<NBSPACE/>` into the text. Each `Run` returned `True`.
+- Observed: `BreakLine` puts `<LINEBREAK/>` inside the paragraph, which `GetTextFile('TEXT','')` drops (the two lines run together). `BreakPara` starts a paragraph that inherits the current char and paragraph shape. `BreakPage` starts a paragraph marked `PageBreak="true"`, and `$Hwp.PageCount` then reads 2. `InsertFixedWidthSpace` and `InsertNonBreakingSpace` put `<FWSPACE/>` and `<NBSPACE/>` into the text. Each `Run` returned `True`.
 - verified: 11.0.0.9166, 2026-11-25; 12.0.0.4645, 2026-12-16
 - Probe: `scripts/probes/text-input.ps1`
 - Manual: `ActionTable_2504` (InsertText, BreakLine, BreakPara, BreakPage); `ParameterSetTable_2504` § 72 InsertText.
@@ -114,7 +114,7 @@ Re-verifying on a new build (machine setup step 3): run every probe in `scripts/
 
 ### TableCreate (with TableLowerCell, MoveDocEnd)
 
-- Call: arrays need the action-object route: `$action = $Hwp.CreateAction('TableCreate'); $set = $action.CreateSet(); $action.GetDefault($set)`; `SetItem` `Rows`, `Cols`, `WidthType = 2`, `HeightType = 1`; `$set.CreateItemArray('ColWidth', n)` and `'RowHeight'`, each filled with `.SetItem(index, value)`; `$table = $set.CreateItemSet('TableProperties', 'Table')` with `TreatAsChar = 1`, `CellMargin<Side>`, `OutsideMargin<Side>`; `$action.Execute($set)`. Through `HParameterSet.HTableCreation`, `CreateItemArray` returns nothing and the arrays cannot be filled.
+- Call: arrays need the action-object route: `$action = $Hwp.CreateAction('TableCreate'); $set = $action.CreateSet(); $action.GetDefault($set)`; `SetItem` `Rows`, `Cols`, `WidthType = 2`, `HeightType = 1`; `$set.CreateItemArray('ColWidth', n)` and `'RowHeight'`, each filled with `.SetItem(index, value)`; `$table = $set.CreateItemSet('TableProperties', 'Table')` with `TreatAsChar = 1`, `CellMargin<Side>`, `OutsideMargin<Side>`; `$action.Execute($set)`. Through `HParameterSet.HTableCreation`, `CreateItemArray` returns nothing and the arrays cannot be filled; that route still makes a table of default cell sizes (`$create = $Hwp.HParameterSet.HTableCreation`, `GetDefault('TableCreate', $create.HSet)`, `Rows`, `Cols`, `TableProperties.TreatAsChar = 1`, `Execute`), which the cell probes use.
 - Observed: cell width = `ColWidth` + 2 × `CellMargin` (stored as the table's `INSIDEMARGIN`); cell height = `RowHeight` + 2 × the same margin. The caret starts in the first cell; `TableLowerCell` moves down; `MoveDocEnd` leaves the table into an empty paragraph that table creation adds after it. New cells store their own 510/141 `CELLMARGIN` with `HasMargin="false"`. Cells normally follow the table's common inner margin; "안 여백 지정" (`HasMargin`) is turned on only for a cell whose margin should differ from it, and only then is `CELLMARGIN` used (changing `CELLMARGIN` alone left the render unchanged). A second table in the same document received the previous table's outside margin instead of the requested one; set it again with TablePropertyDialog.
 - verified: 11.0.0.9166, 2026-11-25; 12.0.0.4645, 2026-12-16
 - Probe: `scripts/probes/table.ps1`

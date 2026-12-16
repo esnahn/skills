@@ -25,6 +25,13 @@ function Invoke-HwpProbe {
             originalSize = "$($component.GetAttribute('OriWidth'))x$($component.GetAttribute('OriHeight'))"
             imageDim = $picture.SelectSingleNode('./IMAGEDIM').OuterXml
         }
+        $out.checks = [ordered]@{
+            sixArgumentsRejected = ($out.sixArguments -like '*overload*')
+            controlIsGso = ($out.ctrlId -ceq 'gso')
+            pixelsAt96Dpi = ($null -ne $picture.SelectSingleNode("./IMAGEDIM[@Width='15000'][@Height='3780']"))
+            propertiesSetExactSize = ($null -ne $picture.SelectSingleNode("./SHAPEOBJECT/SIZE[@Width='10528'][@Height='2869']"))
+            treatAsChar = ($out.afterProperties.treatAsChar -ceq 'true')
+        }
     } finally { Remove-Item -LiteralPath $png -ErrorAction SilentlyContinue }
     return $out
 }

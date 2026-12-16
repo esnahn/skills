@@ -1,4 +1,4 @@
-# CharShape applied to a selected range, SelectText positions around controls, and the shape new text
+﻿# CharShape applied to a selected range, SelectText positions around controls, and the shape new text
 # takes after deleting part of a paragraph.
 # Ledger: references/verified-api.md (CharShape on a selection; Selecting and deleting ranges).
 function Invoke-HwpProbe {
@@ -19,7 +19,7 @@ function Invoke-HwpProbe {
     function Select-ProbeRange([int]$Para, [int]$Start, [int]$End) {
         $Hwp.HAction.Run('Cancel') | Out-Null
         $Hwp.SelectText($Para, $Start, $Para, $End) | Out-Null
-        return [string]$Hwp.GetTextFile('TEXT', 'saveblock')
+        return Get-HwpTextExport $Hwp 'TEXT' 'saveblock'
     }
     function Get-ProbeRuns([int]$Index) {
         $xml = Read-HwpXmlDocument $Hwp
@@ -105,5 +105,14 @@ function Invoke-HwpProbe {
         paragraph2BlockAt2to4 = $blockAfterSpace
         paragraph2BlockAt5to7 = $blockAfterBreak
         curlyQuotesAndCornerBracketsSurviveSaveblock = $marksSurvive
+        checks = [ordered]@{
+            firstParagraphTextStartsAt16 = ($blockAt2 -ceq '' -and $blockAt18.TrimEnd("`r", "`n") -ceq 'CDE')
+            boldSplitsRunsAtBlockEdges = ($afterBold -ceq 'AB[ spacing=0] CDE[bold spacing=0] FGHIJ[ spacing=0]')
+            superScriptOnOneLetter = ($afterSup -like '*G`[sup spacing=0`]*')
+            spacingKeepsBoldAndSuperscript = ($afterSpacing -like '*CDE`[bold spacing=-5`]*' -and $afterSpacing -like '*G`[sup spacing=-5`]*' -and $afterSpacing -like 'A`[ spacing=0`]*')
+            typedTextTakesShapeBeforeCaret = ($afterTypingAfterBold -like '*Bnew`[bold*' -and $afterTypingAfterNormal -ceq 'xymore[ spacing=0]')
+            inlineElementsTakeOnePosition = ($blockAfterSpace.TrimEnd("`r", "`n") -ceq 'bc' -and $blockAfterBreak.TrimEnd("`r", "`n") -ceq 'de')
+            curlyQuotesSurvive = $marksSurvive
+        }
     }
 }

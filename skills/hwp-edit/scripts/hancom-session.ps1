@@ -1,4 +1,4 @@
-# Shared Hancom COM helpers (dot-source this file).
+﻿# Shared Hancom COM helpers (dot-source this file).
 # Each run starts its own HWP process and only ever closes that process.
 # Hancom windows the user already has open are recorded and never touched.
 Set-StrictMode -Version Latest
@@ -70,9 +70,18 @@ function Test-OwnedHwpAlive($Owner) {
 
 function Start-OwnedHwp {
     $before = Get-HwpProcessTable
-    $hwp = New-Object -ComObject HWPFrame.HwpObject
+    try { $hwp = New-Object -ComObject HWPFrame.HwpObject }
+    catch { throw "Starting Hancom through COM failed (is HWPFrame.HwpObject registered? see security-module.md): $($_.Exception.Message)" }
     try {
-        $handle = [IntPtr][long]$hwp.XHwpWindows.Active_XHwpWindow.WindowHandle
+        # A freshly started Hancom can take a moment to create its window; wait for it rather than fail.
+        $window = $null; $deadline = [DateTime]::UtcNow.AddSeconds(20)
+        while ($true) {
+            try { $window = $hwp.XHwpWindows.Active_XHwpWindow } catch { $window = $null }
+            if ($null -ne $window -or [DateTime]::UtcNow -ge $deadline) { break }
+            Start-Sleep -Milliseconds 250
+        }
+        if ($null -eq $window) { throw 'Hancom started but reported no active window within 20 s.' }
+        $handle = [IntPtr][long]$window.WindowHandle
         [uint32]$processId = 0
         [void][HwpEdit.NativeWindow]::GetWindowThreadProcessId($handle, [ref]$processId)
         if ($processId -eq 0) { throw 'Could not identify the Hancom process behind the COM object.' }
@@ -97,6 +106,25 @@ function Start-OwnedHwp {
         [Runtime.InteropServices.Marshal]::FinalReleaseComObject($hwp) | Out-Null
         throw
     }
+}
+
+function Start-HwpWatchdog($Owner, [int]$Seconds) {
+    # A Hancom dialog blocks the COM call it interrupts, and so the whole run. A separate hidden process
+    # stops the owned Hancom (PID plus start time) after $Seconds; the blocked call then fails and the run
+    # unwinds without publishing. Exit code 3 means the watchdog stopped Hancom.
+    if ($null -eq $Owner -or $Seconds -le 0) { return $null }
+    $command = "Start-Sleep -Seconds $Seconds; `$p = Get-Process -Id $($Owner.ProcessId) -ErrorAction SilentlyContinue; " +
+        "if (`$p -and `$p.StartTime.ToFileTimeUtc() -eq $($Owner.StartTime)) { Stop-Process -Id $($Owner.ProcessId) -Force; exit 3 }; exit 0"
+    $shell = (Get-Process -Id $PID).Path
+    return Start-Process -FilePath $shell -ArgumentList '-NoProfile','-NonInteractive','-Command',$command -WindowStyle Hidden -PassThru
+}
+
+function Stop-HwpWatchdog($Watchdog) {
+    # Returns $true when the watchdog had already stopped Hancom (timeout), $false otherwise.
+    if ($null -eq $Watchdog) { return $false }
+    if ($Watchdog.HasExited) { return ($Watchdog.ExitCode -eq 3) }
+    Stop-Process -Id $Watchdog.Id -Force -ErrorAction SilentlyContinue
+    return $false
 }
 
 function Initialize-OwnedHwp($Owner) {

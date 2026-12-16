@@ -19,5 +19,10 @@ function Invoke-HwpProbe {
         executeReturned = [ordered]@{ PageNumPos = [bool]$numberReturned; PageHiding = [bool]$hidingReturned }
         pageNum = @($xml.SelectNodes('//PAGENUM') | ForEach-Object { $_.OuterXml })
         pageHiding = @($xml.SelectNodes('//PAGEHIDING') | ForEach-Object { $_.OuterXml })
+        checks = [ordered]@{
+            executeReturned = ([bool]$numberReturned -and [bool]$hidingReturned)
+            pageNumberBottomCentreWithDashes = ($null -ne $xml.SelectSingleNode("//PAGENUM[@Pos='BottomCenter'][@SideChar='-'][@FormatType='Digit']"))
+            pageNumberHidden = ($null -ne $xml.SelectSingleNode("//PAGEHIDING[@HidePageNum='true']"))
+        }
     }
 }

@@ -1,16 +1,41 @@
-[CmdletBinding()]
+﻿[CmdletBinding(DefaultParameterSetName='One')]
 param(
-    [Parameter(Mandatory=$true)][string]$ProbeScript,
+    [Parameter(Mandatory=$true, ParameterSetName='One')][string]$ProbeScript,
+    # Run every scripts/probes/*.ps1, each in its own process; OutputPath is then a folder of <probe>.json.
+    [Parameter(Mandatory=$true, ParameterSetName='All')][switch]$All,
+    # With -All: run only the probes whose JSON in OutputPath is missing or not ok.
+    [Parameter(ParameterSetName='All')][switch]$FailedOnly,
     [Parameter(Mandatory=$true)][string]$OutputPath,
-    [string]$InputPath,
-    # Replace an existing JSON record at OutputPath instead of refusing.
-    [switch]$Overwrite
+    [Parameter(ParameterSetName='One')][string]$InputPath,
+    # Replace an existing JSON record at OutputPath instead of refusing (implied by -All).
+    [Parameter(ParameterSetName='One')][switch]$Overwrite,
+    # Stop the owned Hancom after this many seconds (a dialog it raised blocks the run); 0 = no limit.
+    [ValidateRange(0,86400)][int]$TimeoutSeconds = 300
 )
 # Runs one probe in an owned Hancom process, on a blank document or on a private copy of InputPath.
 # Nothing is saved or published; the JSON record at OutputPath is the only output.
+# A probe may return a 'checks' dictionary of Booleans (expected observations); any false check fails it.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'hancom-session.ps1')
+
+if ($All) {
+    $folder = [IO.Directory]::CreateDirectory([IO.Path]::GetFullPath($OutputPath)).FullName
+    $shell = (Get-Process -Id $PID).Path
+    $summary = foreach ($probe in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'probes') -Filter *.ps1 | Sort-Object Name) {
+        $json = Join-Path $folder ($probe.BaseName + '.json')
+        $previous = if ([IO.File]::Exists($json)) { Get-Content -LiteralPath $json -Raw | ConvertFrom-Json } else { $null }
+        if ($FailedOnly -and $null -ne $previous -and $previous.ok) { [pscustomobject]@{Probe=$probe.BaseName; Ok=$true; Ran=$false; Error=$null}; continue }
+        & $shell -NoProfile -STA -File $PSCommandPath -ProbeScript $probe.FullName -OutputPath $json -Overwrite -TimeoutSeconds $TimeoutSeconds | Out-Host
+        $record = Get-Content -LiteralPath $json -Raw | ConvertFrom-Json
+        [pscustomobject]@{Probe=$probe.BaseName; Ok=[bool]$record.ok; Ran=$true; Error=$record.error}
+    }
+    $summary | Format-Table -AutoSize | Out-Host
+    $failed = @($summary | Where-Object { -not $_.Ok })
+    if ($failed.Count) { [Console]::Error.WriteLine("$($failed.Count) probe(s) failed: $(($failed.Probe) -join ', '). Rerun them with -All -FailedOnly."); exit 1 }
+    Write-Output "All $(@($summary).Count) probes ok: $folder"
+    return
+}
 
 $output = [IO.Path]::GetFullPath($OutputPath)
 if (Test-Path -LiteralPath $output) {
@@ -31,9 +56,9 @@ if (-not (Get-Command Invoke-HwpProbe -CommandType Function -ErrorAction Silentl
 
 $record = [ordered]@{
     probe = $probePath; date = (Get-Date).ToString('yyyy-MM-dd'); hancomBuild = $null; hancomExecutable = $null
-    input = $source; inputSha256 = $sourceHash; ok = $false; result = $null; error = $null
+    input = $source; inputSha256 = $sourceHash; ok = $false; failedChecks = @(); result = $null; error = $null; errorDetail = $null
 }
-$owner = $null; $temporary = $null
+$owner = $null; $temporary = $null; $watchdog = $null
 try {
     try {
         if ($source) {
@@ -42,16 +67,28 @@ try {
         }
         $owner = Start-OwnedHwp
         $record.hancomBuild = $owner.Build; $record.hancomExecutable = $owner.Executable
+        $watchdog = Start-HwpWatchdog $owner $TimeoutSeconds
         Initialize-OwnedHwp $owner
         if ($temporary) { Open-HwpDocument $owner.Hwp $temporary $format }
         $result = @(Invoke-HwpProbe -Hwp $owner.Hwp)
         if ($result.Count -ne 1 -or $result[0] -isnot [Collections.IDictionary]) {
             throw 'Invoke-HwpProbe must return exactly one dictionary of observations; pipe incidental COM output to Out-Null.'
         }
-        $record.result = $result[0]; $record.ok = $true
-    } catch { $record.error = [string]$_.Exception.Message }
+        $record.result = $result[0]
+        if ($result[0].Contains('checks')) {
+            $record.failedChecks = @(foreach ($key in $result[0]['checks'].Keys) { if ($result[0]['checks'][$key] -isnot [bool] -or -not $result[0]['checks'][$key]) { $key } })
+        }
+        if ($record.failedChecks.Count) { $record.error = "Checks failed: $($record.failedChecks -join ', ')" } else { $record.ok = $true }
+    } catch {
+        $record.error = [string]$_.Exception.Message
+        $record.errorDetail = (@($_.InvocationInfo.PositionMessage, $_.ScriptStackTrace) | Where-Object { $_ }) -join "`n"
+    }
 } finally {
     try {
+        if (Stop-HwpWatchdog $watchdog) {
+            $record.ok = $false
+            $record.error = "Timed out after $TimeoutSeconds s; a Hancom dialog may have been waiting. The owned Hancom was stopped. ($($record.error))"
+        }
         if ((Stop-OwnedHwp $owner -ClearDocument) -eq 'terminated') {
             $record.ok = $false; $record.error = (@($record.error, 'Owned Hancom did not exit normally and was stopped.') | Where-Object { $_ }) -join ' '
         }

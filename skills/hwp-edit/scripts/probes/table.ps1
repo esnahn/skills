@@ -71,5 +71,16 @@ function Invoke-HwpProbe {
         topLevelParagraphs = @($xml.SelectNodes('//BODY/SECTION/P') | ForEach-Object {
             [ordered]@{ hasTable = ($null -ne $_.SelectSingleNode('.//TABLE')); ownText = (-join @($_.SelectNodes('./TEXT/CHAR') | ForEach-Object { $_.InnerText })) }
         })
+        checks = [ordered]@{
+            executeReturned = ([bool]$created -and [bool]$lower -and [bool]$end)
+            treatAsChar = ($node.SelectSingleNode('./SHAPEOBJECT/POSITION').GetAttribute('TreatAsChar') -ceq 'true')
+            cellSizeIsSetPlusTwiceMargin = (@($node.SelectNodes("./ROW/CELL[@Width='30282']")).Count -eq 2 -and
+                $null -ne $node.SelectSingleNode("./ROW/CELL[@Height='2282']") -and $null -ne $node.SelectSingleNode("./ROW/CELL[@Height='3282']"))
+            cellMarginStoredAsInsideMargin = ($null -ne $node.SelectSingleNode("./INSIDEMARGIN[@Left='141'][@Top='141']"))
+            newCellsCarry510Over141 = (@($node.SelectNodes("./ROW/CELL/CELLMARGIN[@Left='510'][@Top='141']")).Count -eq 2)
+            secondTableGetsPreviousOutsideMargin = ($secondAsCreated -match 'Left="283"')
+            dialogCorrectsOutsideMargin = ([bool]$corrected -and $secondAfterDialog -match 'Left="567"')
+            emptyParagraphAddedAfterTable = (@($xml.SelectNodes('//BODY/SECTION/P') | Where-Object { (-join @($_.SelectNodes('./TEXT/CHAR') | ForEach-Object { $_.InnerText })) -ceq 'after table' }).Count -eq 1)
+        }
     }
 }

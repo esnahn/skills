@@ -50,5 +50,15 @@ function Invoke-HwpProbe {
         relSizeHangul = $shape.SelectSingleNode('./RELSIZE').GetAttribute('Hangul')
         offsetHangul = $shape.SelectSingleNode('./CHAROFFSET').GetAttribute('Hangul')
         flags = @($shape.ChildNodes | Where-Object { $_.Name -in 'ITALIC','UNDERLINE','SUPERSCRIPT','SUBSCRIPT','STRIKEOUT' } | ForEach-Object { $_.OuterXml })
+        checks = [ordered]@{
+            executeReturned = [bool]$returned
+            heightStored = ($shape.GetAttribute('Height') -ceq '2200')
+            textColourStoredAsSameInteger = ($shape.GetAttribute('TextColor') -ceq '15524835')
+            bold = ($null -ne $shape.SelectSingleNode('./BOLD'))
+            ratioSpacingRelSizeOffset = ($shape.SelectSingleNode('./RATIO').GetAttribute('Hangul') -ceq '90' -and $shape.SelectSingleNode('./CHARSPACING').GetAttribute('Hangul') -ceq '-10' -and
+                $shape.SelectSingleNode('./RELSIZE').GetAttribute('Hangul') -ceq '90' -and $shape.SelectSingleNode('./CHAROFFSET').GetAttribute('Hangul') -ceq '10')
+            italicUnderlineSuperscript = ($null -ne $shape.SelectSingleNode('./ITALIC') -and $null -ne $shape.SelectSingleNode("./UNDERLINE[@Type='Bottom'][@Shape='Solid']") -and $null -ne $shape.SelectSingleNode('./SUPERSCRIPT'))
+            fontType2IsHft = ($fonts['Latin'] -like '*/hft' -and $fonts['Hangul'] -like '*/ttf')
+        }
     }
 }

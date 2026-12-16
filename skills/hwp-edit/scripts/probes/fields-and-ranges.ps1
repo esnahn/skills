@@ -37,5 +37,12 @@ function Invoke-HwpProbe {
     $out.moveLeftToPreviousEnd = [bool]$Hwp.HAction.Run('MoveLeft')
     [void]$Hwp.HAction.Run('MoveSelDocEnd'); [void]$Hwp.HAction.Run('Delete')
     $out.topAfterDocEndDelete = Get-Top
+    $out.checks = [ordered]@{
+        putFieldTextLeavesOneParagraphWithLastShape = ((@($out.afterPutFieldText) -join '|') -ceq 'filled align=Right')
+        moveToFieldReturned = $out.moveToField
+        cellClearedAndRetyped = ($out.secondCell -ceq 'replaced')
+        selectTextDeletesWholeParagraphs = ((@($out.topAfterSelectText) -join '|') -ceq 'p1|[TABLE]|')
+        deleteToDocEndLeavesNoEmptyParagraph = ((@($out.topAfterDocEndDelete) -join '|') -ceq 'p1')
+    }
     return $out
 }

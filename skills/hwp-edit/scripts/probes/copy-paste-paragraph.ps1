@@ -60,12 +60,12 @@ function Invoke-HwpProbe {
     # An end position past the paragraph end is not clamped.
     $Hwp.HAction.Run('Cancel') | Out-Null
     $overrunReturned = [bool]$Hwp.SelectText(1, 0, 1, 9999)
-    $overrunBlock = [string]$Hwp.GetTextFile('TEXT', 'saveblock')
+    $overrunBlock = Get-HwpTextExport $Hwp 'TEXT' 'saveblock'
     $Hwp.HAction.Run('Cancel') | Out-Null
 
     # Whole paragraph 1, including its paragraph end, pasted at the start of paragraph 2.
     $selectReturned = [bool]$Hwp.SelectText(1, 0, 2, 0)
-    $block = [string]$Hwp.GetTextFile('TEXT', 'saveblock')
+    $block = Get-HwpTextExport $Hwp 'TEXT' 'saveblock'
     $copyAttempt = Copy-ProbeBlock 5
     $Hwp.HAction.Run('Cancel') | Out-Null
     $setPosReturned = [bool]$Hwp.SetPos(0, 2, 0)
@@ -82,8 +82,14 @@ function Invoke-HwpProbe {
         pasteReturned = $pasteReturned
         before = $before
         after = $after
-        copyMatchesSourceShapes = ($after.Count -eq 4 -and $after[2].text -ceq 'source' -and
-            $after[2].paraShape -ceq $after[1].paraShape -and $after[2].charShape -ceq $after[1].charShape)
-        targetKeptItsShapes = ($after.Count -eq 4 -and $after[3].text -ceq 'target' -and $after[3].paraShape -ceq $before[2].paraShape)
+        checks = [ordered]@{
+            overrunEndSelectsNothing = ($overrunBlock -ceq '')
+            blockIsWholeParagraph = ($block.TrimEnd("`r", "`n") -ceq 'source')
+            copySucceeded = ($copyAttempt -gt 0)
+            pasteReturned = $pasteReturned
+            copyMatchesSourceShapes = ($after.Count -eq 4 -and $after[2].text -ceq 'source' -and
+                $after[2].paraShape -ceq $after[1].paraShape -and $after[2].charShape -ceq $after[1].charShape)
+            targetKeptItsShapes = ($after.Count -eq 4 -and $after[3].text -ceq 'target' -and $after[3].paraShape -ceq $before[2].paraShape)
+        }
     }
 }

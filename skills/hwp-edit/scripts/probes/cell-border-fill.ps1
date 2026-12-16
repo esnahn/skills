@@ -30,5 +30,10 @@ function Invoke-HwpProbe {
         executeReturned = [bool]$returned
         leftColorFrom = $(switch ($leftColor) { 0x000000FF { 'BorderColorLeft' } 0x0000FF00 { 'BorderCorlorLeft' } default { "neither ($leftColor)" } })
         borderFill = $fill.OuterXml
+        checks = [ordered]@{
+            executeReturned = [bool]$returned
+            leftColourFromMisspelledItem = ($leftColor -eq 0x0000FF00)
+            widthCodesMapToMillimetres = ($fill.OuterXml.Contains('Width="0.12mm"') -and $fill.OuterXml.Contains('Width="0.7mm"'))
+        }
     }
 }

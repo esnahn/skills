@@ -1,6 +1,6 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Inspect','Fill','Edit','Create','Render','ValidatePlan')][string]$Mode,
+    [Parameter(Mandatory=$true)][ValidateSet('Inspect','Fill','Edit','Create','Render','ValidatePlan','Lint')][string]$Mode,
     [string]$InputPath,
     [string]$OutputPath,
     [string]$PlanPath,
@@ -10,11 +10,14 @@ param(
     [string[]]$Pages,
     [switch]$AllowTableGeometryChange,
     # Inspect and Render only: reuse an existing output folder (earlier page-*.png and pages.json are removed).
-    [switch]$Overwrite
+    [switch]$Overwrite,
+    # Stop the owned Hancom after this many seconds (a dialog it raised blocks the run); nothing is then published. 0 = no limit.
+    [ValidateRange(0,86400)][int]$TimeoutSeconds = 900
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'hancom-session.ps1')
+. (Join-Path $PSScriptRoot 'task-lint.ps1')
 
 function Read-Plan([string]$Path) {
     if (-not $Path) { throw 'PlanPath is required.' }
@@ -100,6 +103,16 @@ $pageNumbers = @(foreach ($item in @($Pages | Where-Object { $_ })) {
         $number
     }
 })
+if ($Mode -in @('Edit','Create','Lint')) {
+    # Pre-flight lint, before Hancom starts (task-lint.ps1).
+    if (-not $TaskScript) { throw "$Mode requires TaskScript defining Invoke-HwpEdit and Test-HwpEdit." }
+    $lintFindings = Test-HwpTaskScript (Resolve-Path -LiteralPath $TaskScript).Path
+    if ($Mode -eq 'Lint') {
+        if ($lintFindings.Count) { $lintFindings | ForEach-Object { [Console]::Error.WriteLine($_) }; exit 1 }
+        Write-Output 'Task script lint passed; Hancom was not started.'; return
+    }
+    if ($lintFindings.Count) { throw "Task script lint failed; fix these before running (Hancom was not started):`n$($lintFindings -join "`n")" }
+}
 $plan = $null
 if ($Mode -in @('Fill','ValidatePlan')) { $plan = Read-Plan $PlanPath }
 if ($Mode -eq 'ValidatePlan') { Write-Output 'Plan valid; Hancom was not started.'; return }
@@ -140,7 +153,7 @@ if ($Mode -in @('Edit','Create')) {
     }
 }
 if ($Mode -eq 'Fill' -and $sourceHash -ine $plan.sourceSha256) { throw 'Plan source hash mismatch; inspect this document again.' }
-$owner = $null; $hwp = $null; $temporary = $null; $success = $false; $build = 'unknown'
+$owner = $null; $hwp = $null; $temporary = $null; $success = $false; $build = 'unknown'; $watchdog = $null
 try {
     # Hancom always works on a private snapshot, so a source open in the user's Hancom is fine.
     $workDirectory = if ($Mode -in @('Fill','Edit','Create')) { [IO.Path]::GetDirectoryName($output) } else { [IO.Directory]::CreateDirectory($output).FullName }
@@ -150,6 +163,7 @@ try {
         if ((Get-SharedFileHash $temporary) -cne $sourceHash) { throw 'Source changed while it was being copied; try again.' }
     }
     $owner = Start-OwnedHwp; $hwp = $owner.Hwp
+    $watchdog = Start-HwpWatchdog $owner $TimeoutSeconds
     Initialize-OwnedHwp $owner
     if ($source) { Open-HwpDocument $hwp $temporary $format }
     if ($Mode -eq 'Create') {
@@ -225,6 +239,10 @@ try {
         # Only the Hancom process this run started is closed; preexisting windows stay open.
         $hwp = $null
         if ($null -ne $owner) { $build = $owner.Build }
+        if (Stop-HwpWatchdog $watchdog) {
+            $success = $false
+            throw "Timed out after $TimeoutSeconds s; a Hancom dialog may have been waiting. The owned Hancom was stopped and nothing was published."
+        }
         if ((Stop-OwnedHwp $owner -ClearDocument) -eq 'terminated') { throw 'Owned Hancom did not exit normally and was stopped; output was not published.' }
         if ($source -and (Get-SharedFileHash $source) -cne $sourceHash) { throw 'Source changed; output was not published.' }
         if ($success -and $Mode -in @('Fill','Edit','Create')) { [IO.File]::Move($temporary,$output) }

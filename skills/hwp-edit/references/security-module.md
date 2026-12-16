@@ -10,13 +10,7 @@ Choose **보안모듈(Automation).zip**, extract it, and find `FilePathCheckerMo
 
 The module test, and every runner, starts Hancom through the `HWPFrame.HwpObject` COM class. A Hancom install sometimes leaves that registration out; COM then fails with 0x80040154 (REGDB_E_CLASSNOTREG) and updating Hancom does not add it. The registration lives at `HKEY_CLASSES_ROOT\WOW6432Node\CLSID\{2291CF00-64A1-4877-A9B4-68CFE89612D6}\LocalServer32`, whose default value is `...\Hwp.exe -Automation`, and `Hwp.exe -Regserver` writes it (Hancom developer forum, topic 1689, answered by a Hancom developer).
 
-Check it (reads the registry only; prints the server command line, or nothing when the registration is missing):
-
-```powershell
-(Get-ItemProperty 'Registry::HKEY_CLASSES_ROOT\WOW6432Node\CLSID\{2291CF00-64A1-4877-A9B4-68CFE89612D6}\LocalServer32' -ErrorAction SilentlyContinue).'(default)'
-```
-
-When it is missing, or points to a Hwp.exe other than the installed one, do not register it yourself: it needs administrator rights, the only setup step that does. Find the installed Hwp.exe (`<Program Files (x86)>\Hnc\<Office ...>\HOffice<nnn>\Bin\Hwp.exe`, highest version) and give the user this line for an ordinary PowerShell, which raises the UAC prompt:
+`setup-security-module.ps1 -Mode Check` reports it as `ComRegistered` and `ComServer` (the server command line). When it is missing, or points to a Hwp.exe other than the installed one, do not register it yourself: it needs administrator rights, the only setup step that does. Find the installed Hwp.exe (`<Program Files (x86)>\Hnc\<Office ...>\HOffice<nnn>\Bin\Hwp.exe`, highest version) and give the user this line for an ordinary PowerShell, which raises the UAC prompt:
 
 ```powershell
 Start-Process '<path to Hwp.exe>' -ArgumentList '-Regserver' -Verb RunAs -Wait

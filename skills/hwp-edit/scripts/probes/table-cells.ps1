@@ -46,5 +46,13 @@ function Invoke-HwpProbe {
     $out.extendedBlockDelete = [bool]$Hwp.HAction.Run('TableDeleteRow')
     [void]$Hwp.HAction.Run('Cancel')
     $out.extendedBlockRowCount = @((Read-HwpXmlDocument $Hwp).SelectNodes('//TABLE'))[-1].GetAttribute('RowCount')
+    $out.checks = [ordered]@{
+        mergeSequenceReturned = (@($out.mergeReturns | Where-Object { -not $_ }).Count -eq 0)
+        cellNamed = ($out.setCurFieldName -and $out.fieldList -ceq 'merged{{0}}')
+        rightCellFalseAtLastCell = (@($out.rightCellReturns).Count -eq 9 -and -not @($out.rightCellReturns)[-1])
+        mergedCellVisitedOnEveryRow = (@($out.cellsAfterWalk) -ccontains 'r0c1 3x1 [merged] v7;v4;v1;')
+        deleteRowLeavesOneRow = ($out.deleteRowWithBlock -and $out.deleteRowCaret -and $out.rowCount -ceq '1')
+        extendedBlockBesideMergeNotDeleted = (-not $out.extendedBlockDelete -and $out.extendedBlockRowCount -ceq '4')
+    }
     return $out
 }

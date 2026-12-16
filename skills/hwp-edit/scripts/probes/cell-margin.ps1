@@ -60,5 +60,12 @@ function Invoke-HwpProbe {
         defaultsInCell = $defaults
         cellMarginsBefore = $before
         cellMarginsAfter = $marginsAfter
+        checks = [ordered]@{
+            executeReturned = [bool]$returned
+            cellLineWrap1IsSqueeze = ($lineWrap['wrap 1'].paraList -ceq 'Squeeze' -and $lineWrap['wrap 1'].paraShape -ceq 'Break')
+            cellLineWrap2IsKeep = ($lineWrap['wrap 2'].paraList -ceq 'Keep' -and $lineWrap['wrap 2'].paraShape -ceq 'Break')
+            onlyCaretCellMarginChanged = ([string]@($marginsAfter)[0] -match 'Left="141"' -and [string]@($marginsAfter)[1] -match 'Left="510"')
+            hasMarginStaysFalse = ([string]@($marginsAfter)[0] -match '^HasMargin=false')
+        }
     }
 }

@@ -15,9 +15,9 @@ To read only the text: unzip a `.hwpx` and read its `<hp:t>` elements (no Hancom
 
 Finish this before the first edit on a machine; repeat step 3 whenever a runner reports a Hancom build that no ledger entry lists.
 
-1. Hancom COM registration and security module: check both as [security-module.md](references/security-module.md) describes (the registration with a registry read, the module with `scripts/setup-security-module.ps1 -Mode Check`) and follow it for anything missing.
+1. Hancom COM registration and security module: `scripts/setup-security-module.ps1 -Mode Check` reports both (`ComRegistered`, `Registered`); for anything missing, follow [security-module.md](references/security-module.md).
 2. API manuals: `scripts/setup-api-manuals.ps1 -Mode Check`. For any manual not `Verified`, ask the user either for a folder holding copies (`-Mode Install -From <folder>`) or for approval to download from the official archive (names, source, and sizes in [api-sources.md](references/api-sources.md); `-Mode Install -Download`). Reading them needs poppler: `pdftotext -layout` into a scratch folder for searching, and `pdftoppm` for viewing pages with Read. If `pdftotext` is missing, ask the user to approve installing poppler (for example `scoop install poppler`).
-3. Probes: run every `scripts/probes/*.ps1` through `scripts/hwp-probe.ps1` and update [verified-api.md](references/verified-api.md) for this build.
+3. Probes: `scripts/hwp-probe.ps1 -All -OutputPath <scratch folder>` runs every `scripts/probes/*.ps1` and prints a summary (about a minute per probe; `-All -FailedOnly` reruns the failures). Update [verified-api.md](references/verified-api.md) for this build.
 
 Setup is done when the security check passes, all four manuals report `Verified`, `pdftotext` runs, and every ledger entry lists the current build.
 
@@ -35,7 +35,9 @@ A file the user has open in 한글 can still be overwritten (`Copy-Item` succeed
 
 ## Execution
 
-Use Windows PowerShell 7 x64 in STA and an interactive desktop session. Windows PowerShell 5.1 can be used where local execution policy permits, but was not execution-tested here. Do not change machine/user execution policies to run the skill.
+Use Windows PowerShell 7 x64 in STA and an interactive desktop session. Windows PowerShell 5.1 can be used where local execution policy permits, but was not execution-tested here. Do not change machine/user execution policies to run the skill. Where the agent's own shell writes current-user registry changes to a private copy (the Claude desktop app does), run `setup-security-module.ps1 -Mode Install` in the user's terminal, or the registration reaches neither Hancom nor later runs; the runners and probes only read the registry and run from the agent's shell.
+
+Each run stops its own Hancom after `-TimeoutSeconds` (hwp-edit.ps1 900, hwp-probe.ps1 300; 0 = no limit) and fails without publishing, because a dialog Hancom raises blocks the run until someone answers it. A timeout message therefore usually means a dialog was waiting; find what raised it rather than raising the limit.
 
 ```powershell
 pwsh.exe -NoProfile -STA -File "<skill>/scripts/hwp-edit.ps1" -Mode Inspect -InputPath "C:\work\form.hwp" -OutputPath "C:\work\inspection"
@@ -45,7 +47,7 @@ pwsh.exe -NoProfile -STA -File "<skill>/scripts/hwp-edit.ps1" -Mode Fill -InputP
 pwsh.exe -NoProfile -STA -File "<skill>/scripts/hwp-edit.ps1" -Mode Render -InputPath "C:\work\filled.hwp" -OutputPath "C:\work\pages" -Dpi 150
 ```
 
-`-Mode Create` builds a new document: the same `Invoke-HwpEdit`/`Test-HwpEdit` callbacks run on Hancom's blank document, and the output extension (`.hwp` or `.hwpx`) sets the format; it takes no `-InputPath`. `-Mode ValidatePlan -PlanPath ...` validates plan syntax without launching Hancom. Render defaults to all pages; `-Pages 1,3` uses human page numbers (also accepted as one string, `-Pages "1,3"`). Inspect and Render refuse an existing output folder unless `-Overwrite` is given, which first removes the earlier page images and records there; Edit, Fill, and Create always need a new output path. Internally `CreatePageImage` uses zero-based pages, 24-bit BMP, then converts to PNG without a PDF step.
+`-Mode Create` builds a new document: the same `Invoke-HwpEdit`/`Test-HwpEdit` callbacks run on Hancom's blank document, and the output extension (`.hwp` or `.hwpx`) sets the format; it takes no `-InputPath`. `-Mode ValidatePlan -PlanPath ...` validates plan syntax without launching Hancom. `-Mode Lint -TaskScript ...` checks a task script without launching Hancom, and Edit and Create run the same check first and stop on any finding: missing UTF-8 BOM, syntax errors, renamed helpers (`Read-HwpMarkup`), direct `GetTextFile` calls, opening/saving/closing documents, and COM names with no entry in the [verified-api.md](references/verified-api.md) index (record those first). Render defaults to all pages; `-Pages 1,3` uses human page numbers (also accepted as one string, `-Pages "1,3"`). Inspect and Render refuse an existing output folder unless `-Overwrite` is given, which first removes the earlier page images and records there; Edit, Fill, and Create always need a new output path. Internally `CreatePageImage` uses zero-based pages, 24-bit BMP, then converts to PNG without a PDF step.
 
 Plan shape (replace these names and values using the inspected document):
 

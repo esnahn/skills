@@ -24,6 +24,8 @@ function Invoke-HwpProbe {
         $out.lastPageBeforeMove = [bool]$Hwp.CreatePageImage((Join-Path $dir 'b.bmp'), $last, 72, 24, 'bmp')
         [void]$Hwp.HAction.Run('MoveDocEnd')
         $out.lastPageAfterMoveDocEnd = [bool]$Hwp.CreatePageImage((Join-Path $dir 'c.bmp'), $last, 72, 24, 'bmp')
+        # The lazy-layout failure needs a richer document; on this plain one only success after MoveDocEnd is required.
+        $out.checks = [ordered]@{ longDocument = ($out.pageCount -gt 1); firstPageRenders = $out.firstPageBeforeMove; lastPageRendersAfterMoveDocEnd = $out.lastPageAfterMoveDocEnd }
     } finally {
         $Hwp.Clear(1) | Out-Null
         Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
