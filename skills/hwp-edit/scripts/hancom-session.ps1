@@ -85,19 +85,29 @@ function Write-JsonFile($Value, [string]$Path) {
     [IO.File]::WriteAllText($Path, (ConvertTo-Json -InputObject $Value -Depth 40), [Text.UTF8Encoding]::new($false))
 }
 
+function Get-HwpStartTime($Process) {
+    # FILETIME of the process start, or 0 when it cannot be read: a process that is exiting, or one of
+    # another user or elevated, has no readable StartTime.
+    try { $start = $Process.StartTime } catch { $start = $null }
+    if ($null -eq $start) { return [long]0 }
+    return $start.ToFileTimeUtc()
+}
+
 function Get-HwpProcessTable {
     $table = @{}
     foreach ($process in @(Get-Process -Name Hwp,Hwp64 -ErrorAction SilentlyContinue)) {
-        $table[[int]$process.Id] = $process.StartTime.ToFileTimeUtc()
+        $table[[int]$process.Id] = Get-HwpStartTime $process
     }
     return $table
 }
 
 function Test-OwnedHwpAlive($Owner) {
-    # PID plus start time, so a reused PID is never mistaken for ours.
+    # PID plus start time, so a reused PID is never mistaken for ours; an unreadable start time is an
+    # exiting process (ours always has one), so it counts as gone.
     $process = Get-Process -Id $Owner.ProcessId -ErrorAction SilentlyContinue
-    return ($null -ne $process -and $process.ProcessName -in @('Hwp','Hwp64') -and
-        $process.StartTime.ToFileTimeUtc() -eq $Owner.StartTime)
+    if ($null -eq $process -or $process.ProcessName -notin @('Hwp','Hwp64')) { return $false }
+    $start = Get-HwpStartTime $process
+    return ($start -ne 0 -and $start -eq $Owner.StartTime)
 }
 
 function Start-OwnedHwp {
@@ -142,7 +152,7 @@ function Start-OwnedHwp {
                 $id = [int]$_.ProcessId
                 $id -ne $processId -and -not $before.ContainsKey($id) -and
                 ($id -eq $started.Id -or ($_.CommandLine -match '(^|\s)-Embedding(\s|$)' -and $_.CreationDate -ge $startedAt))
-            } | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p) { [pscustomobject]@{ ProcessId = [int]$p.Id; StartTime = $p.StartTime.ToFileTimeUtc() } } })
+            } | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p -and (Get-HwpStartTime $p) -ne 0) { [pscustomobject]@{ ProcessId = [int]$p.Id; StartTime = (Get-HwpStartTime $p) } } })
         # The build that verified facts are tagged with (references/verified-api.md).
         $executable = [string]$process.Path
         $build = if ($executable) { [string](Get-Item -LiteralPath $executable).VersionInfo.FileVersion } else { '' }
@@ -200,6 +210,56 @@ function Get-HwpTextExport($Hwp, [string]$Format, [string]$Option = '') {
     $old = $Hwp.SetMessageBoxMode(0x10010)
     try { return [string]$Hwp.GetTextFile($Format, $Option) }
     finally { [void]$Hwp.SetMessageBoxMode($old) }
+}
+
+function Get-HwpTextWidth([string]$Text) {
+    # Rough width in full-width character units: Hangul, CJK and other wide characters 1, the rest 0.5.
+    $width = 0.0
+    foreach ($ch in $Text.ToCharArray()) {
+        $c = [int]$ch
+        $wide = ($c -ge 0x1100 -and $c -le 0x11FF) -or ($c -ge 0x2E80 -and $c -le 0xA4CF) -or ($c -ge 0xAC00 -and $c -le 0xD7A3) -or
+            ($c -ge 0xF900 -and $c -le 0xFAFF) -or ($c -ge 0xFE30 -and $c -le 0xFE4F) -or ($c -ge 0xFF00 -and $c -le 0xFF60) -or ($c -ge 0xFFE0 -and $c -le 0xFFE6)
+        $width += $(if ($wide) { 1.0 } else { 0.5 })
+    }
+    return $width
+}
+
+function Measure-HwpParagraphLines($Hwp, [int]$Para, [int]$List = 0) {
+    # The laid-out lines of paragraph $Para in list $List (0 = body; for a cell, take List from
+    # $Hwp.GetPosBySet() with the caret in it). Walks the caret line by line (MoveLineEnd, MoveLineDown,
+    # MoveLineBegin) and returns each line's start/end position and text, the rough width of each line
+    # (Get-HwpTextWidth), and lastLineRatio = last line width / widest line, for finding a short last line.
+    # Moves the caret and clears any selection.
+    $Hwp.HAction.Run('Cancel') | Out-Null
+    if (-not $Hwp.SetPos($List, $Para, 0)) { throw "SetPos($List, $Para, 0) failed." }
+    # First the line boundaries by caret alone (a position at a line end is also the next line's start,
+    # so the caret is never set back to one), then each line's text by selection.
+    $bounds = New-Object System.Collections.Generic.List[int[]]
+    for ($i = 0; $i -lt 500; $i++) {
+        $begin = [int]$Hwp.GetPosBySet().Item('Pos')
+        $Hwp.HAction.Run('MoveLineEnd') | Out-Null
+        $at = $Hwp.GetPosBySet()
+        if ([int]$at.Item('List') -ne $List -or [int]$at.Item('Para') -ne $Para) { break }
+        $bounds.Add([int[]]@($begin, [int]$at.Item('Pos')))
+        if (-not $Hwp.HAction.Run('MoveLineDown')) { break }
+        $Hwp.HAction.Run('MoveLineBegin') | Out-Null
+        $at = $Hwp.GetPosBySet()
+        if ([int]$at.Item('List') -ne $List -or [int]$at.Item('Para') -ne $Para -or [int]$at.Item('Pos') -le $begin) { break }
+    }
+    $lines = foreach ($b in $bounds) {
+        $text = ''
+        if ($b[1] -gt $b[0]) {
+            $Hwp.HAction.Run('Cancel') | Out-Null
+            [void]$Hwp.SelectText($Para, $b[0], $Para, $b[1])
+            $text = ConvertFrom-HwpTextReference ((Get-HwpTextExport $Hwp 'TEXT' 'saveblock') -replace "[`r`n]", '')
+        }
+        [ordered]@{ begin = $b[0]; end = $b[1]; text = $text; width = (Get-HwpTextWidth $text.TrimEnd()) }
+    }
+    $Hwp.HAction.Run('Cancel') | Out-Null
+    $lines = @($lines)
+    $widest = 0.0; foreach ($line in $lines) { if ($line.width -gt $widest) { $widest = $line.width } }
+    $ratio = if ($lines.Count -ge 2 -and $widest -gt 0) { [Math]::Round($lines[$lines.Count - 1].width / $widest, 3) } else { $null }
+    return [ordered]@{ list = $List; para = $Para; lineCount = $lines.Count; lastLineRatio = $ratio; lines = $lines }
 }
 
 function Export-HwpBlock($Hwp, [string]$Format = 'HWPML2X') {

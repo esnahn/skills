@@ -197,7 +197,19 @@ try {
             }
             [ordered]@{path=(Get-NodePath $table); cells=@($cells)}
         }
-        Write-JsonFile ([ordered]@{source=$source; sourceSha256=$sourceHash; hancomBuild=$owner.Build; pages=[int]$hwp.PageCount; fields=@($fields); tables=@($tables)}) (Join-Path $output 'inspection.json')
+        # Laid-out lines of each body paragraph with text (Measure-HwpParagraphLines): a lastLineRatio of 0.3
+        # or less marks a short last line. Paragraphs in table cells are not measured here.
+        $hwp.HAction.Run('MoveDocEnd') | Out-Null
+        $bodyIndex = 0
+        $lineReport = foreach ($p in $xml.SelectNodes('/HWPML/BODY/SECTION/P')) {
+            $para = $bodyIndex; $bodyIndex++
+            $text = -join @($p.SelectNodes('./TEXT/CHAR') | ForEach-Object { $_.InnerText })
+            if (-not $text.Trim()) { continue }
+            $measure = Measure-HwpParagraphLines $hwp $para
+            [ordered]@{para=$para; start=$text.Substring(0, [Math]::Min(30, $text.Length)); lineCount=$measure.lineCount;
+                lastLineRatio=$measure.lastLineRatio; lastLine=$(if ($measure.lineCount) { $measure.lines[$measure.lineCount - 1].text } else { '' })}
+        }
+        Write-JsonFile ([ordered]@{source=$source; sourceSha256=$sourceHash; hancomBuild=$owner.Build; pages=[int]$hwp.PageCount; fields=@($fields); tables=@($tables); paragraphLines=@($lineReport)}) (Join-Path $output 'inspection.json')
     } elseif ($Mode -eq 'Render') {
         Add-Type -AssemblyName System.Drawing
         # Long documents lay out later pages lazily; CreatePageImage fails on them until the caret has

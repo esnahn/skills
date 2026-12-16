@@ -14,6 +14,7 @@ Find a COM name here, then read its `###` entry under Entries. A name that is no
 | `CellBorderFill`, `HCellBorderFill` | CellBorderFill |
 | `CharShape`, `HCharShape` | CharShape |
 | `Export-HwpBlock`, `Import-HwpBlock`, `SetTextFile`, `SetPos` | Moving blocks without the clipboard |
+| `Measure-HwpParagraphLines`, `Get-HwpTextWidth`, `GetPosBySet`, `MoveLineBegin`, `MoveLineDown`, `MoveLineEnd` | Measuring laid-out lines |
 | `CreatePageImage` | CreatePageImage |
 | `CreateAction`, `CreateItemArray`, `HTableCreation`, `MoveDocEnd`, `TableCreate`, `TableLowerCell` | TableCreate |
 | `GetFieldList`, `SetCurFieldName` | SetCurFieldName |
@@ -184,6 +185,16 @@ Re-verifying on a new build (machine setup step 3): `hwp-probe.ps1 -All -OutputP
 - Probes: `scripts/probes/fields-and-ranges.ps1`, `scripts/probes/char-shape-selection.ps1`
 - Manual: `HwpAutomation_2504` SelectText, GetTextFile (`saveblock`: the selected block only; not while an object is selected); `ActionTable_2504` (MoveSelDocEnd, MoveListBegin, MoveSelListEnd, Delete, MoveLeft, Cancel).
 - UI: 블록 설정 (F3, or drag), then Delete; 블록 해제 (Esc).
+
+### Measuring laid-out lines (Measure-HwpParagraphLines)
+
+- Call: `Measure-HwpParagraphLines $Hwp <para> [-List <list>]` (`hancom-session.ps1`). It sets the caret to the paragraph start, then per line reads `$Hwp.GetPosBySet()` (`List`, `Para`, `Pos`), runs `MoveLineEnd`, reads the end, and goes on with `MoveLineDown` + `MoveLineBegin` until the caret leaves the paragraph; each line's text is read afterwards by `SelectText` + `saveblock`. It returns `lineCount`, `lastLineRatio` (last line width / widest line, `$null` for one line) and `lines` (`begin`, `end`, `text`, `width`). Widths are rough (`Get-HwpTextWidth`: Hangul and other wide characters 1, the rest 0.5), not measured glyph widths.
+- Observed: line boundaries follow the layout: consecutive lines share a boundary (one line's end position is the next one's start), the lines join to the paragraph text, and a paragraph that runs onto the next page is measured whole. A boundary position also counts as the next line's start, so the caret is never set back to one while walking (that would skip a line). `KeyIndicator` (which reports the line on the page) cannot be called from PowerShell: its out parameters do not bind (`Cannot convert ... to type "ref"`).
+- Use: finding paragraphs whose last line is short (for example a last line at 30 % of the width or less, to be shortened), without rendering and reading pages; `-Mode Inspect` writes `paragraphLines` for body paragraphs. Confirm the paragraphs you change on the rendered page.
+- verified: 12.0.0.4645, 2026-12-16 (probe; and on a copy of a real 6-page HWP manuscript: line counts and last lines of the body paragraphs on pages 1–2 matched the rendered pages, including one that ran onto page 2)
+- Probe: `scripts/probes/paragraph-lines.ps1`
+- Manual: not checked (the manuals were not installed); `MoveLineBegin`/`MoveLineEnd`/`MoveLineDown` and `GetPosBySet` behaved as their names say.
+- UI: Home/End (줄 처음/끝), ↓ (아래 줄).
 
 ### Moving blocks without the clipboard (Export-HwpBlock, Import-HwpBlock)
 
