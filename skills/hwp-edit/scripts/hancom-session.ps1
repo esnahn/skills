@@ -10,37 +10,36 @@ public static extern uint GetWindowThreadProcessId(System.IntPtr hWnd, out uint 
 '@
 }
 
-if (-not ('HwpEdit.Focus' -as [type])) {
-    Add-Type -Namespace HwpEdit -Name Focus -MemberDefinition @'
-[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
-[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr hWnd);
-[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindow(System.IntPtr hWnd);
-[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr hWnd, out uint processId);
-[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
-[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+if (-not ('HwpEdit.WindowList' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+namespace HwpEdit {
+    public static class WindowList {
+        delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+        [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr lParam);
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hWnd, StringBuilder name, int size);
+        // Class names of the top-level windows of one process.
+        public static string[] ClassNames(uint processId) {
+            var names = new List<string>();
+            EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == processId) { var s = new StringBuilder(256); GetClassName(h, s, 256); names.Add(s.ToString()); } return true; }, IntPtr.Zero);
+            return names.ToArray();
+        }
+    }
+}
 '@
 }
 
-function Test-HwpHasForeground([int]$HwpProcessId) {
-    [uint32]$ownerPid = 0
-    [void][HwpEdit.Focus]::GetWindowThreadProcessId([HwpEdit.Focus]::GetForegroundWindow(), [ref]$ownerPid)
-    return ($ownerPid -eq $HwpProcessId)
-}
-
-function Restore-HwpForeground([IntPtr]$Previous) {
-    # Starting Hancom through COM shows and activates its window before it can be hidden, and hiding it
-    # hands the focus to some other window. The caller gives it back to the window the user had, and only
-    # when our own Hancom took it (Test-HwpHasForeground before hiding).
-    if ($Previous -eq [IntPtr]::Zero -or -not [HwpEdit.Focus]::IsWindow($Previous)) { return }
-    $current = [HwpEdit.Focus]::GetForegroundWindow()
-    if ($current -eq $Previous) { return }
-    [uint32]$ownerPid = 0
-    $thread = [HwpEdit.Focus]::GetWindowThreadProcessId($current, [ref]$ownerPid)
-    # SetForegroundWindow from a background process works while attached to the foreground thread's input.
-    $self = [HwpEdit.Focus]::GetCurrentThreadId()
-    $attached = ($thread -ne 0 -and $thread -ne $self -and [HwpEdit.Focus]::AttachThreadInput($self, $thread, $true))
-    try { [void][HwpEdit.Focus]::SetForegroundWindow($Previous) }
-    finally { if ($attached) { [void][HwpEdit.Focus]::AttachThreadInput($self, $thread, $false) } }
+function Get-HwpAutomationServer {
+    # Hwp.exe from Hancom's automation class registration (security-module.md, Hancom COM registration).
+    foreach ($view in 'WOW6432Node\CLSID','CLSID') {
+        $key = [Microsoft.Win32.Registry]::ClassesRoot.OpenSubKey("$view\{2291CF00-64A1-4877-A9B4-68CFE89612D6}\LocalServer32", $false)
+        if ($null -eq $key) { continue }
+        try { $command = [string]$key.GetValue('') } finally { $key.Dispose() }
+        $path = if ($command -match '^\s*"([^"]+)"') { $Matches[1] } else { ($command -replace '\s+[-/]\S+.*$', '').Trim() }
+        if ($path -and [IO.File]::Exists($path)) { return $path }
+    }
+    throw 'Hancom automation COM is not registered (HWPFrame.HwpObject); see security-module.md, Hancom COM registration.'
 }
 
 function Assert-HwpAutomationHost {
@@ -103,9 +102,20 @@ function Test-OwnedHwpAlive($Owner) {
 
 function Start-OwnedHwp {
     $before = Get-HwpProcessTable
-    $previousForeground = [HwpEdit.Focus]::GetForegroundWindow()
+    # When COM itself launches Hancom, Hancom activates its (hidden) window and takes the focus from the
+    # user's window. Started here with a hidden window instead, it cannot take the foreground, and COM
+    # connects to it once it has registered its class: it creates an "ATL:" window at that point. Connecting
+    # earlier makes COM launch a second server ("-Automation -Embedding"); that one is also ours and stopped.
+    $started = Start-Process -FilePath (Get-HwpAutomationServer) -ArgumentList '-Automation' -WindowStyle Hidden -PassThru
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    while (-not $started.HasExited -and [DateTime]::UtcNow -lt $deadline -and
+        -not (@([HwpEdit.WindowList]::ClassNames([uint32]$started.Id)) -like 'ATL:*')) { Start-Sleep -Milliseconds 100 }
+    Start-Sleep -Milliseconds 300
     try { $hwp = New-Object -ComObject HWPFrame.HwpObject }
-    catch { throw "Starting Hancom through COM failed (is HWPFrame.HwpObject registered? see security-module.md): $($_.Exception.Message)" }
+    catch {
+        if (-not $started.HasExited) { Stop-Process -Id $started.Id -Force -ErrorAction SilentlyContinue }
+        throw "Starting Hancom through COM failed (is HWPFrame.HwpObject registered? see security-module.md): $($_.Exception.Message)"
+    }
     try {
         # A freshly started Hancom can take a moment to create its window; wait for it rather than fail.
         $window = $null; $deadline = [DateTime]::UtcNow.AddSeconds(20)
@@ -122,12 +132,17 @@ function Start-OwnedHwp {
         if ($before.ContainsKey([int]$processId)) {
             throw "COM returned a preexisting Hancom process ($processId); it was left untouched."
         }
-        # A process started by this call: hide its window at once, then return the focus it took.
-        $tookFocus = Test-HwpHasForeground ([int]$processId)
-        $window.Visible = $false
-        if ($tookFocus) { Restore-HwpForeground $previousForeground }
         $process = Get-Process -Id $processId
         if ($process.ProcessName -notin @('Hwp','Hwp64')) { throw "Unexpected COM server process: $($process.ProcessName)" }
+        # Every Hancom process that appeared during this start is ours: the one started above and any server
+        # COM launched for the connection. All but the one holding the object are stopped when the run ends.
+        # A Hancom the user opens meanwhile has no -Embedding argument and is left alone.
+        $startedAt = $started.StartTime
+        $extra = @(Get-CimInstance Win32_Process -Filter "Name='Hwp.exe' OR Name='Hwp64.exe'" | Where-Object {
+                $id = [int]$_.ProcessId
+                $id -ne $processId -and -not $before.ContainsKey($id) -and
+                ($id -eq $started.Id -or ($_.CommandLine -match '(^|\s)-Embedding(\s|$)' -and $_.CreationDate -ge $startedAt))
+            } | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p) { [pscustomobject]@{ ProcessId = [int]$p.Id; StartTime = $p.StartTime.ToFileTimeUtc() } } })
         # The build that verified facts are tagged with (references/verified-api.md).
         $executable = [string]$process.Path
         $build = if ($executable) { [string](Get-Item -LiteralPath $executable).VersionInfo.FileVersion } else { '' }
@@ -136,12 +151,14 @@ function Start-OwnedHwp {
             ProcessId = [int]$processId
             StartTime = $process.StartTime.ToFileTimeUtc()
             Preexisting = @($before.Keys)
+            Extra = $extra
             Executable = $executable
             Build = $(if ($build) { $build } else { 'unknown' })
         }
     } catch {
         # Release our reference only; never Clear/Quit a process we do not own.
         [Runtime.InteropServices.Marshal]::FinalReleaseComObject($hwp) | Out-Null
+        if (-not $started.HasExited) { Stop-Process -Id $started.Id -Force -ErrorAction SilentlyContinue }
         throw
     }
 }
@@ -167,8 +184,8 @@ function Stop-HwpWatchdog($Watchdog) {
 
 function Initialize-OwnedHwp($Owner) {
     # The security module must be accepted before any document is opened.
+    # The window is already hidden (Start-OwnedHwp); setting Visible here would only move the focus.
     if (-not $Owner.Hwp.RegisterModule('FilePathCheckDLL','FilePathCheckerModuleExample')) { throw 'RegisterModule failed.' }
-    $Owner.Hwp.XHwpWindows.Item(0).Visible = $false
 }
 
 function Open-HwpDocument($Hwp, [string]$Path, [string]$Format) {
@@ -221,12 +238,19 @@ function Stop-OwnedHwp($Owner, [switch]$ClearDocument) {
         [Runtime.InteropServices.Marshal]::FinalReleaseComObject($hwp) | Out-Null
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
     }
-    $deadline = [DateTime]::UtcNow.AddSeconds(15)
-    while ((Test-OwnedHwpAlive $Owner) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
-    if (-not (Test-OwnedHwpAlive $Owner)) { return 'exited' }
-    Stop-Process -Id $Owner.ProcessId -Force
-    $deadline = [DateTime]::UtcNow.AddSeconds(5)
-    while ((Test-OwnedHwpAlive $Owner) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
-    if (Test-OwnedHwpAlive $Owner) { throw "Owned Hancom process $($Owner.ProcessId) could not be stopped." }
-    return 'terminated'
+    try {
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        while ((Test-OwnedHwpAlive $Owner) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
+        if (-not (Test-OwnedHwpAlive $Owner)) { return 'exited' }
+        Stop-Process -Id $Owner.ProcessId -Force
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        while ((Test-OwnedHwpAlive $Owner) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+        if (Test-OwnedHwpAlive $Owner) { throw "Owned Hancom process $($Owner.ProcessId) could not be stopped." }
+        return 'terminated'
+    } finally {
+        # Other Hancom processes of this start (Start-OwnedHwp): they hold no document; PID plus start time.
+        foreach ($other in @($Owner.Extra)) {
+            if ($null -ne $other -and (Test-OwnedHwpAlive $other)) { Stop-Process -Id $other.ProcessId -Force -ErrorAction SilentlyContinue }
+        }
+    }
 }
