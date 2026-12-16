@@ -12,7 +12,10 @@ param(
     # Inspect and Render only: reuse an existing output folder (earlier page-*.png and pages.json are removed).
     [switch]$Overwrite,
     # Stop the owned Hancom after this many seconds (a dialog it raised blocks the run); nothing is then published. 0 = no limit.
-    [ValidateRange(0,86400)][int]$TimeoutSeconds = 900
+    [ValidateRange(0,86400)][int]$TimeoutSeconds = 900,
+    # After a run that went well, keep Hancom running this many seconds for the next run (starting Hancom
+    # takes the user's foreground); 0 = quit it at the end of the run.
+    [ValidateRange(0,86400)][int]$KeepHancomSeconds = 600
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -162,7 +165,7 @@ try {
         Copy-SharedFile $source $temporary
         if ((Get-SharedFileHash $temporary) -cne $sourceHash) { throw 'Source changed while it was being copied; try again.' }
     }
-    $owner = Start-OwnedHwp; $hwp = $owner.Hwp
+    $owner = Start-HwpRun; $hwp = $owner.Hwp
     $watchdog = Start-HwpWatchdog $owner $TimeoutSeconds
     Initialize-OwnedHwp $owner
     if ($source) { Open-HwpDocument $hwp $temporary $format }
@@ -248,14 +251,15 @@ try {
     $success = $true
 } finally {
     try {
-        # Only the Hancom process this run started is closed; preexisting windows stay open.
+        # Only the Hancom process this run started (or took from an earlier run) is closed or kept; preexisting windows stay open.
         $hwp = $null
         if ($null -ne $owner) { $build = $owner.Build }
         if (Stop-HwpWatchdog $watchdog) {
             $success = $false
             throw "Timed out after $TimeoutSeconds s; a Hancom dialog may have been waiting. The owned Hancom was stopped and nothing was published."
         }
-        if ((Stop-OwnedHwp $owner -ClearDocument) -eq 'terminated') { throw 'Owned Hancom did not exit normally and was stopped; output was not published.' }
+        $exit = if ($success) { Save-KeptHwp $owner $KeepHancomSeconds } else { Stop-OwnedHwp $owner -ClearDocument }
+        if ($exit -eq 'terminated') { throw 'Owned Hancom did not exit normally and was stopped; output was not published.' }
         if ($source -and (Get-SharedFileHash $source) -cne $sourceHash) { throw 'Source changed; output was not published.' }
         if ($success -and $Mode -in @('Fill','Edit','Create')) { [IO.File]::Move($temporary,$output) }
     } finally {

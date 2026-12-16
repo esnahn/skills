@@ -10,7 +10,9 @@ param(
     # Replace an existing JSON record at OutputPath instead of refusing (implied by -All).
     [Parameter(ParameterSetName='One')][switch]$Overwrite,
     # Stop the owned Hancom after this many seconds (a dialog it raised blocks the run); 0 = no limit.
-    [ValidateRange(0,86400)][int]$TimeoutSeconds = 300
+    [ValidateRange(0,86400)][int]$TimeoutSeconds = 300,
+    # After a probe that raised no error, keep Hancom running this many seconds for the next run; 0 = quit it.
+    [ValidateRange(0,86400)][int]$KeepHancomSeconds = 600
 )
 # Runs one probe in an owned Hancom process, on a blank document or on a private copy of InputPath.
 # Nothing is saved or published; the JSON record at OutputPath is the only output.
@@ -26,7 +28,7 @@ if ($All) {
         $json = Join-Path $folder ($probe.BaseName + '.json')
         $previous = if ([IO.File]::Exists($json)) { Get-Content -LiteralPath $json -Raw | ConvertFrom-Json } else { $null }
         if ($FailedOnly -and $null -ne $previous -and $previous.ok) { [pscustomobject]@{Probe=$probe.BaseName; Ok=$true; Ran=$false; Error=$null}; continue }
-        & $shell -NoProfile -STA -File $PSCommandPath -ProbeScript $probe.FullName -OutputPath $json -Overwrite -TimeoutSeconds $TimeoutSeconds | Out-Host
+        & $shell -NoProfile -STA -File $PSCommandPath -ProbeScript $probe.FullName -OutputPath $json -Overwrite -TimeoutSeconds $TimeoutSeconds -KeepHancomSeconds $KeepHancomSeconds | Out-Host
         $record = Get-Content -LiteralPath $json -Raw | ConvertFrom-Json
         [pscustomobject]@{Probe=$probe.BaseName; Ok=[bool]$record.ok; Ran=$true; Error=$record.error}
     }
@@ -58,14 +60,14 @@ $record = [ordered]@{
     probe = $probePath; date = (Get-Date).ToString('yyyy-MM-dd'); hancomBuild = $null; hancomExecutable = $null
     input = $source; inputSha256 = $sourceHash; ok = $false; failedChecks = @(); result = $null; error = $null; errorDetail = $null
 }
-$owner = $null; $temporary = $null; $watchdog = $null
+$owner = $null; $temporary = $null; $watchdog = $null; $threw = $false
 try {
     try {
         if ($source) {
             $temporary = Join-Path ([IO.Path]::GetDirectoryName($output)) ('.hwp-probe-' + [Guid]::NewGuid().ToString('N') + [IO.Path]::GetExtension($source))
             Copy-SharedFile $source $temporary
         }
-        $owner = Start-OwnedHwp
+        $owner = Start-HwpRun
         $record.hancomBuild = $owner.Build; $record.hancomExecutable = $owner.Executable
         $watchdog = Start-HwpWatchdog $owner $TimeoutSeconds
         Initialize-OwnedHwp $owner
@@ -80,6 +82,7 @@ try {
         }
         if ($record.failedChecks.Count) { $record.error = "Checks failed: $($record.failedChecks -join ', ')" } else { $record.ok = $true }
     } catch {
+        $threw = $true
         $record.error = [string]$_.Exception.Message
         $record.errorDetail = (@($_.InvocationInfo.PositionMessage, $_.ScriptStackTrace) | Where-Object { $_ }) -join "`n"
     }
@@ -89,7 +92,8 @@ try {
             $record.ok = $false
             $record.error = "Timed out after $TimeoutSeconds s; a Hancom dialog may have been waiting. The owned Hancom was stopped. ($($record.error))"
         }
-        if ((Stop-OwnedHwp $owner -ClearDocument) -eq 'terminated') {
+        $exit = if (-not $threw) { Save-KeptHwp $owner $KeepHancomSeconds } else { Stop-OwnedHwp $owner -ClearDocument }
+        if ($exit -eq 'terminated') {
             $record.ok = $false; $record.error = (@($record.error, 'Owned Hancom did not exit normally and was stopped.') | Where-Object { $_ }) -join ' '
         }
         if ($source -and (Get-SharedFileHash $source) -cne $sourceHash) { $record.ok = $false; $record.error = 'Input changed during the probe.' }

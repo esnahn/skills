@@ -30,6 +30,41 @@ namespace HwpEdit {
 '@
 }
 
+if (-not ('HwpEdit.Rot' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+namespace HwpEdit {
+    // The Running Object Table: each running Hancom registers its automation object as "!HwpObject.<version>.<n>".
+    public static class Rot {
+        [DllImport("ole32.dll")] static extern int GetRunningObjectTable(int reserved, out IRunningObjectTable rot);
+        [DllImport("ole32.dll")] static extern int CreateBindCtx(int reserved, out IBindCtx ctx);
+        static IEnumerable<KeyValuePair<string, IMoniker>> Entries(out IRunningObjectTable rot) {
+            var list = new List<KeyValuePair<string, IMoniker>>();
+            GetRunningObjectTable(0, out rot);
+            IEnumMoniker e; rot.EnumRunning(out e);
+            IMoniker[] m = new IMoniker[1]; IBindCtx ctx; CreateBindCtx(0, out ctx);
+            while (e.Next(1, m, IntPtr.Zero) == 0) {
+                string name; m[0].GetDisplayName(ctx, null, out name);
+                if (name.StartsWith("!HwpObject.")) list.Add(new KeyValuePair<string, IMoniker>(name, m[0]));
+            }
+            return list;
+        }
+        public static string[] Names() {
+            IRunningObjectTable rot; var names = new List<string>();
+            foreach (var entry in Entries(out rot)) names.Add(entry.Key);
+            return names.ToArray();
+        }
+        public static object Bind(string name) {
+            IRunningObjectTable rot;
+            foreach (var entry in Entries(out rot)) if (entry.Key == name) { object o; rot.GetObject(entry.Value, out o); return o; }
+            return null;
+        }
+    }
+}
+'@
+}
+
 function Get-HwpAutomationServer {
     # Hwp.exe from Hancom's automation class registration (security-module.md, Hancom COM registration).
     foreach ($view in 'WOW6432Node\CLSID','CLSID') {
@@ -112,6 +147,7 @@ function Test-OwnedHwpAlive($Owner) {
 
 function Start-OwnedHwp {
     $before = Get-HwpProcessTable
+    $rotBefore = @([HwpEdit.Rot]::Names())
     # When COM itself launches Hancom, Hancom activates its (hidden) window and takes the focus from the
     # user's window. Started here with a hidden window instead, it cannot take the foreground, and COM
     # connects to it once it has registered its class: it creates an "ATL:" window at that point. Connecting
@@ -164,6 +200,9 @@ function Start-OwnedHwp {
             Extra = $extra
             Executable = $executable
             Build = $(if ($build) { $build } else { 'unknown' })
+            Reused = $false
+            RotName = $null
+            RotBefore = $rotBefore
         }
     } catch {
         # Release our reference only; never Clear/Quit a process we do not own.
@@ -195,6 +234,8 @@ function Stop-HwpWatchdog($Watchdog) {
 function Initialize-OwnedHwp($Owner) {
     # The security module must be accepted before any document is opened.
     # The window is already hidden (Start-OwnedHwp); setting Visible here would only move the focus.
+    # A kept Hancom (Use-KeptHwp) has it from the run that started it, and a second RegisterModule returns false.
+    if ($Owner.Reused) { return }
     if (-not $Owner.Hwp.RegisterModule('FilePathCheckDLL','FilePathCheckerModuleExample')) { throw 'RegisterModule failed.' }
 }
 
@@ -337,4 +378,112 @@ function Stop-OwnedHwp($Owner, [switch]$ClearDocument) {
             if ($null -ne $other -and (Test-OwnedHwpAlive $other)) { Stop-Process -Id $other.ProcessId -Force -ErrorAction SilentlyContinue }
         }
     }
+}
+
+function Enter-HwpKeeperLock {
+    # Serializes taking a kept Hancom (Use-KeptHwp) against its keeper quitting it (hwp-keeper.ps1).
+    $mutex = [Threading.Mutex]::new($false, 'Local\HwpEditKeptHancom')
+    try { if (-not $mutex.WaitOne(60000)) { $mutex.Dispose(); throw 'Timed out waiting for the kept-Hancom lock.' } }
+    catch [Threading.AbandonedMutexException] { }
+    return $mutex
+}
+
+function Exit-HwpKeeperLock($Mutex) {
+    if ($null -ne $Mutex) { $Mutex.ReleaseMutex(); $Mutex.Dispose() }
+}
+
+function Get-HwpObjectProcessId($Hwp) {
+    $handle = [IntPtr][long]$Hwp.XHwpWindows.Active_XHwpWindow.WindowHandle
+    [uint32]$processId = 0
+    [void][HwpEdit.NativeWindow]::GetWindowThreadProcessId($handle, [ref]$processId)
+    return [int]$processId
+}
+
+function Test-HwpHoldsNoDocument($Hwp) {
+    # One blank, unsaved document: what Save-KeptHwp leaves. Anything else is not ours to discard.
+    $documents = $Hwp.XHwpDocuments
+    return ([int]$documents.Count -eq 1 -and -not [string]$documents.Item(0).Path)
+}
+
+function Get-HwpKeeper {
+    # Keeper processes (hwp-keeper.ps1) of this user, with the Hancom each one keeps.
+    foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name='pwsh.exe' OR Name='powershell.exe'")) {
+        $line = [string]$process.CommandLine
+        if ($line -notmatch 'hwp-keeper\.ps1' -or $line -notmatch '-ProcessId\s+(\d+)\s+-StartTime\s+(\d+)\s+-RotName\s+(\S+)') { continue }
+        [pscustomobject]@{ KeeperId = [int]$process.ProcessId; ProcessId = [int]$Matches[1]; StartTime = [long]$Matches[2]; RotName = $Matches[3] }
+    }
+}
+
+function Use-KeptHwp {
+    # The Hancom an earlier run kept (Save-KeptHwp), reattached through the Running Object Table, or $null.
+    # A new COM object would start another Hancom: the kept one accepts one connection per start.
+    # Its keeper is stopped first, so it cannot quit Hancom during this run.
+    $lock = Enter-HwpKeeperLock
+    try {
+        foreach ($keeper in @(Get-HwpKeeper)) {
+            if (-not (Test-OwnedHwpAlive $keeper)) { continue }
+            $hwp = $null
+            try {
+                $hwp = [HwpEdit.Rot]::Bind($keeper.RotName)
+                if ($null -eq $hwp -or (Get-HwpObjectProcessId $hwp) -ne $keeper.ProcessId -or -not (Test-HwpHoldsNoDocument $hwp)) {
+                    if ($null -ne $hwp) { [Runtime.InteropServices.Marshal]::FinalReleaseComObject($hwp) | Out-Null }
+                    continue
+                }
+            } catch {
+                if ($null -ne $hwp) { [Runtime.InteropServices.Marshal]::FinalReleaseComObject($hwp) | Out-Null }
+                continue
+            }
+            Stop-Process -Id $keeper.KeeperId -Force -ErrorAction SilentlyContinue
+            $process = Get-Process -Id $keeper.ProcessId
+            $executable = [string]$process.Path
+            $build = if ($executable) { [string](Get-Item -LiteralPath $executable).VersionInfo.FileVersion } else { '' }
+            return [pscustomobject]@{
+                Hwp = $hwp; ProcessId = $keeper.ProcessId; StartTime = $keeper.StartTime
+                Preexisting = @((Get-HwpProcessTable).Keys | Where-Object { $_ -ne $keeper.ProcessId }); Extra = @()
+                Executable = $executable; Build = $(if ($build) { $build } else { 'unknown' })
+                Reused = $true; RotName = $keeper.RotName; RotBefore = @()
+            }
+        }
+        return $null
+    } finally { Exit-HwpKeeperLock $lock }
+}
+
+function Start-HwpRun {
+    # The Hancom for one run: the one an earlier run kept, or a new one.
+    $owner = Use-KeptHwp
+    if ($null -eq $owner) { $owner = Start-OwnedHwp }
+    return $owner
+}
+
+function Save-KeptHwp($Owner, [int]$Seconds) {
+    # Ends a run that went well without quitting Hancom: its document is discarded and a keeper process
+    # (hwp-keeper.ps1) quits it after $Seconds unless a later run takes it first. Starting Hancom is what
+    # takes the user's foreground, so a kept one spares the next runs that. Returns 'kept', or what
+    # Stop-OwnedHwp returns when Hancom cannot be kept ($Seconds 0, or it is not in a reusable state).
+    if ($null -eq $Owner) { return 'none' }
+    if ($Seconds -le 0) { return (Stop-OwnedHwp $Owner -ClearDocument) }
+    $hwp = $Owner.Hwp; $rotName = $Owner.RotName
+    try {
+        $hwp.Clear(1) | Out-Null
+        if (-not (Test-HwpHoldsNoDocument $hwp)) { throw 'not blank' }
+        if (-not $rotName) {
+            foreach ($name in @([HwpEdit.Rot]::Names() | Where-Object { $_ -notin $Owner.RotBefore })) {
+                $candidate = [HwpEdit.Rot]::Bind($name)
+                if ($null -eq $candidate) { continue }
+                try { if ((Get-HwpObjectProcessId $candidate) -eq $Owner.ProcessId) { $rotName = $name } }
+                finally { [Runtime.InteropServices.Marshal]::FinalReleaseComObject($candidate) | Out-Null }
+                if ($rotName) { break }
+            }
+        }
+        if (-not $rotName) { throw 'not in the Running Object Table' }
+    } catch { return (Stop-OwnedHwp $Owner -ClearDocument) }
+    [Runtime.InteropServices.Marshal]::FinalReleaseComObject($hwp) | Out-Null
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    foreach ($other in @($Owner.Extra)) {
+        if ($null -ne $other -and (Test-OwnedHwpAlive $other)) { Stop-Process -Id $other.ProcessId -Force -ErrorAction SilentlyContinue }
+    }
+    $shell = (Get-Process -Id $PID).Path
+    Start-Process -FilePath $shell -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-STA','-File',
+        (Join-Path $PSScriptRoot 'hwp-keeper.ps1'),'-ProcessId',$Owner.ProcessId,'-StartTime',$Owner.StartTime,'-RotName',$rotName,'-Seconds',$Seconds | Out-Null
+    return 'kept'
 }
