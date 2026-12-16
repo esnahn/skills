@@ -3,7 +3,7 @@
 function Invoke-HwpProbe {
     param($Hwp)
     function Add-ProbeText([string]$Text) { $s = $Hwp.HParameterSet.HInsertText; $Hwp.HAction.GetDefault('InsertText', $s.HSet) | Out-Null; $s.Text = $Text; $Hwp.HAction.Execute('InsertText', $s.HSet) | Out-Null }
-    function Get-Cells { @((Read-HwpMarkup $Hwp).SelectNodes('//TABLE/ROW/CELL') | ForEach-Object { "r$($_.GetAttribute('RowAddr'))c$($_.GetAttribute('ColAddr')) $($_.GetAttribute('RowSpan'))x$($_.GetAttribute('ColSpan')) [$($_.GetAttribute('Name'))] " + (-join @($_.SelectNodes('.//CHAR') | ForEach-Object { $_.InnerText })) }) }
+    function Get-Cells { @((Read-HwpXmlDocument $Hwp).SelectNodes('//TABLE/ROW/CELL') | ForEach-Object { "r$($_.GetAttribute('RowAddr'))c$($_.GetAttribute('ColAddr')) $($_.GetAttribute('RowSpan'))x$($_.GetAttribute('ColSpan')) [$($_.GetAttribute('Name'))] " + (-join @($_.SelectNodes('.//CHAR') | ForEach-Object { $_.InnerText })) }) }
     function Move-Start { [void]$Hwp.HAction.Run('TableColPageUp'); [void]$Hwp.HAction.Run('TableColBegin') }
     $create = $Hwp.HParameterSet.HTableCreation
     $Hwp.HAction.GetDefault('TableCreate', $create.HSet) | Out-Null
@@ -32,7 +32,7 @@ function Invoke-HwpProbe {
     [void]$Hwp.HAction.Run('Cancel')
     $out.deleteRowCaret = [bool]$Hwp.HAction.Run('TableDeleteRow')
     $out.cellsAfterDelete = Get-Cells
-    $out.rowCount = (Read-HwpMarkup $Hwp).SelectSingleNode('//TABLE').GetAttribute('RowCount')
+    $out.rowCount = (Read-HwpXmlDocument $Hwp).SelectSingleNode('//TABLE').GetAttribute('RowCount')
 
     # A block extended over two rows next to a merged cell, then TableDeleteRow.
     [void]$Hwp.HAction.Run('MoveDocEnd')
@@ -45,6 +45,6 @@ function Invoke-HwpProbe {
     [void]$Hwp.HAction.Run('TableCellBlock'); [void]$Hwp.HAction.Run('TableCellBlockExtend'); [void]$Hwp.HAction.Run('TableLowerCell')
     $out.extendedBlockDelete = [bool]$Hwp.HAction.Run('TableDeleteRow')
     [void]$Hwp.HAction.Run('Cancel')
-    $out.extendedBlockRowCount = @((Read-HwpMarkup $Hwp).SelectNodes('//TABLE'))[-1].GetAttribute('RowCount')
+    $out.extendedBlockRowCount = @((Read-HwpXmlDocument $Hwp).SelectNodes('//TABLE'))[-1].GetAttribute('RowCount')
     return $out
 }

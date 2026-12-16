@@ -119,13 +119,29 @@ function Get-HwpTextExport($Hwp, [string]$Format, [string]$Option = '') {
     finally { [void]$Hwp.SetMessageBoxMode($old) }
 }
 
-function Read-HwpMarkup($Hwp) {
+function Read-HwpXmlDocument($Hwp) {
     # The open document as HWPML; task scripts and probes read shapes and structure back from it.
     $xml = New-Object Xml.XmlDocument
     $xml.PreserveWhitespace = $true
     $xml.XmlResolver = $null
     $xml.LoadXml((Get-HwpTextExport $Hwp 'HWPML2X' ''))
     return ,$xml
+}
+
+function Select-HwpParagraphText($Hwp, [int]$Para, [string]$Expected, [int]$Start = 0, [int]$MaxExtra = 8) {
+    # Selects paragraph $Para of the current list from $Start to the end of its text and returns the end
+    # position. Inline elements such as <LINEBREAK/> take a position but are missing from HWPML CHAR text,
+    # so try the text length plus 0..MaxExtra and keep the block whose text, line breaks removed, matches.
+    $want = $Expected -replace "[`r`n]", ''
+    for ($extra = 0; $extra -le $MaxExtra; $extra++) {
+        $end = $Start + $want.Length + $extra
+        $Hwp.HAction.Run('Cancel') | Out-Null
+        $Hwp.SelectText($Para, $Start, $Para, $end) | Out-Null
+        $got = (Get-HwpTextExport $Hwp 'TEXT' 'saveblock') -replace "[`r`n]", ''
+        if ($got -ceq $want) { return $end }
+    }
+    $Hwp.HAction.Run('Cancel') | Out-Null
+    throw "Paragraph $Para text did not match the expected text within $MaxExtra extra positions."
 }
 
 function Stop-OwnedHwp($Owner, [switch]$ClearDocument) {

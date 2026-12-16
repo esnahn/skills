@@ -5,7 +5,7 @@ function Invoke-HwpProbe {
     param($Hwp)
     function Add-ProbeText([string]$Text) { $s = $Hwp.HParameterSet.HInsertText; $Hwp.HAction.GetDefault('InsertText', $s.HSet) | Out-Null; $s.Text = $Text; $Hwp.HAction.Execute('InsertText', $s.HSet) | Out-Null }
     function Set-Align([int]$Align) { $p = $Hwp.HParameterSet.HParaShape; $Hwp.HAction.GetDefault('ParagraphShape', $p.HSet) | Out-Null; $p.AlignType = $Align; $Hwp.HAction.Execute('ParagraphShape', $p.HSet) | Out-Null }
-    function Get-Top { @((Read-HwpMarkup $Hwp).SelectNodes('//BODY/SECTION/P') | ForEach-Object { (-join @($_.SelectNodes('./TEXT/CHAR') | ForEach-Object { $_.InnerText })) + $(if ($_.SelectSingleNode('./TEXT/TABLE')) { '[TABLE]' }) }) }
+    function Get-Top { @((Read-HwpXmlDocument $Hwp).SelectNodes('//BODY/SECTION/P') | ForEach-Object { (-join @($_.SelectNodes('./TEXT/CHAR') | ForEach-Object { $_.InnerText })) + $(if ($_.SelectSingleNode('./TEXT/TABLE')) { '[TABLE]' }) }) }
     $out = [ordered]@{}
     foreach ($t in 'p1','p2','p3') { Add-ProbeText $t; [void]$Hwp.HAction.Run('BreakPara') }
     $create = $Hwp.HParameterSet.HTableCreation
@@ -17,7 +17,7 @@ function Invoke-HwpProbe {
     Set-Align 1; Add-ProbeText 'left'; [void]$Hwp.HAction.Run('BreakPara'); Set-Align 2; Add-ProbeText 'right'
     [void]$Hwp.HAction.Run('TableRightCell'); Add-ProbeText 'unnamed'
     $Hwp.PutFieldText('named{{0}}', 'filled')
-    $xml = Read-HwpMarkup $Hwp
+    $xml = Read-HwpXmlDocument $Hwp
     $cell = $xml.SelectSingleNode("//CELL[@Name='named']")
     $out.afterPutFieldText = @($cell.SelectNodes('./PARALIST/P') | ForEach-Object { (-join @($_.SelectNodes('./TEXT/CHAR') | ForEach-Object { $_.InnerText })) + ' align=' + $xml.SelectSingleNode("//PARASHAPE[@Id='$($_.GetAttribute('ParaShape'))']").GetAttribute('Align') })
     # Clear the unnamed cell: reach it from the named one, select the list, delete, type.
@@ -25,7 +25,7 @@ function Invoke-HwpProbe {
     [void]$Hwp.HAction.Run('TableRightCell')
     $out.clearReturns = @([bool]$Hwp.HAction.Run('MoveListBegin'), [bool]$Hwp.HAction.Run('MoveSelListEnd'), [bool]$Hwp.HAction.Run('Delete'))
     Add-ProbeText 'replaced'
-    $out.secondCell = -join @((Read-HwpMarkup $Hwp).SelectNodes("//CELL[@ColAddr='1']//CHAR") | ForEach-Object { $_.InnerText })
+    $out.secondCell = -join @((Read-HwpXmlDocument $Hwp).SelectNodes("//CELL[@ColAddr='1']//CHAR") | ForEach-Object { $_.InnerText })
     $out.topBefore = Get-Top
     # Delete paragraphs 1-2 (p2, p3) with SelectText in the root list.
     [void]$Hwp.HAction.Run('MoveDocBegin')

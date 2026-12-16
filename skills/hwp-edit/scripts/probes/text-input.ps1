@@ -18,7 +18,7 @@ function Invoke-HwpProbe {
     $page = $Hwp.HAction.Run('BreakPage')
     Add-ProbeText 'fourth'
 
-    $paragraphs = @((Read-HwpMarkup $Hwp).SelectNodes('//BODY/SECTION/P'))
+    $paragraphs = @((Read-HwpXmlDocument $Hwp).SelectNodes('//BODY/SECTION/P'))
     return [ordered]@{
         runReturned = [ordered]@{ BreakLine = [bool]$line; BreakPara = [bool]$para; InsertFixedWidthSpace = [bool]$fixed; InsertNonBreakingSpace = [bool]$nonBreaking; BreakPage = [bool]$page }
         paragraphs = @($paragraphs | ForEach-Object {

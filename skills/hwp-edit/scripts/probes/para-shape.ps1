@@ -56,7 +56,7 @@ function Invoke-HwpProbe {
     $insert.Text = 'hanging'
     $Hwp.HAction.Execute('InsertText', $insert.HSet) | Out-Null
 
-    $xml = Read-HwpMarkup $Hwp
+    $xml = Read-HwpXmlDocument $Hwp
     $all = @($xml.SelectNodes('//BODY/SECTION/P'))
     $clearedShape = $xml.SelectSingleNode("//PARASHAPE[@Id='$($all[-2].GetAttribute('ParaShape'))']")
     $hangingShape = $xml.SelectSingleNode("//PARASHAPE[@Id='$($all[-1].GetAttribute('ParaShape'))']")

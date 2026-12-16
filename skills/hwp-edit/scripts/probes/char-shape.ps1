@@ -30,7 +30,7 @@ function Invoke-HwpProbe {
     $insert.Text = 'sample'
     $Hwp.HAction.Execute('InsertText', $insert.HSet) | Out-Null
 
-    $xml = Read-HwpMarkup $Hwp
+    $xml = Read-HwpXmlDocument $Hwp
     $text = @($xml.SelectNodes('//BODY//TEXT') | Where-Object { $_.InnerText -ceq 'sample' })[0]
     $shape = $xml.SelectSingleNode("//CHARSHAPELIST/CHARSHAPE[@Id='$($text.GetAttribute('CharShape'))']")
     $fonts = [ordered]@{}

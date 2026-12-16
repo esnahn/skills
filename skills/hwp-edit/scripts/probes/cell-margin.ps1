@@ -9,7 +9,7 @@ function Invoke-HwpProbe {
     $table.TableProperties.TreatAsChar = 1
     $Hwp.HAction.Execute('TableCreate', $table.HSet) | Out-Null
     function Get-CellMargins {
-        @((Read-HwpMarkup $Hwp).SelectNodes('//TABLE/ROW/CELL') | ForEach-Object { "HasMargin=$($_.GetAttribute('HasMargin')) " + $_.SelectSingleNode('./CELLMARGIN').OuterXml })
+        @((Read-HwpXmlDocument $Hwp).SelectNodes('//TABLE/ROW/CELL') | ForEach-Object { "HasMargin=$($_.GetAttribute('HasMargin')) " + $_.SelectSingleNode('./CELLMARGIN').OuterXml })
     }
     $before = Get-CellMargins
 
@@ -46,7 +46,7 @@ function Invoke-HwpProbe {
         $text.Text = "wrap $value"
         $Hwp.HAction.Execute('InsertText', $text.HSet) | Out-Null
     }
-    $xml = Read-HwpMarkup $Hwp
+    $xml = Read-HwpXmlDocument $Hwp
     foreach ($node in $xml.SelectNodes('//TABLE/ROW/CELL')) {
         $list = $node.SelectSingleNode('./PARALIST'); $paragraph = $list.SelectSingleNode('./P')
         $lineWrap[(-join @($paragraph.SelectNodes('./TEXT/CHAR') | ForEach-Object { $_.InnerText }))] = [ordered]@{

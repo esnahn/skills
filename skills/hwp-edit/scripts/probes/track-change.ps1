@@ -1,7 +1,7 @@
 function Invoke-HwpProbe {
     param($Hwp)
     # Tracked changes (변경 내용 추적): the IsTrackChange property and the
-    # TrackChangeApplyAll action. Read-HwpMarkup does not show tracked-change
+    # TrackChangeApplyAll action. Read-HwpXmlDocument does not show tracked-change
     # marks, so each state is observed by saving an HWPX copy to the temp
     # folder and reading Contents/section0.xml and header.xml.
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -23,16 +23,18 @@ function Invoke-HwpProbe {
             records       = [regex]::Match($hdr, '<hh:trackChanges [^>]*>').Value
             insertBegin   = [regex]::Matches($sec, '<hp:insertBegin').Count
             deleteBegin   = [regex]::Matches($sec, '<hp:deleteBegin').Count
-            text          = [string]$Hwp.GetTextFile('TEXT', '')
+            # Through Get-HwpTextExport: on a tracked document a raw GetTextFile raises a save prompt.
+            text          = Get-HwpTextExport $Hwp 'TEXT' ''
         }
     }
-    if ([string]$Hwp.GetTextFile('TEXT', '') -match '^\s*$') {
+    if ((Get-HwpTextExport $Hwp 'TEXT' '') -match '^\s*$') {
         # Blank document: type text, turn tracking on, then edit under tracking.
         $set = $Hwp.HParameterSet.HInsertText; $set.Text = 'alpha beta gamma'; [void]$Hwp.HAction.Execute('InsertText', $set.HSet)
         $obs.blank_initial = Get-TcState
         $Hwp.IsTrackChange = $true
         [void]$Hwp.HAction.Run('MoveDocBegin')
-        [void]$Hwp.SelectText(0, 0, 0, 6); [void]$Hwp.HAction.Run('Delete')
+        # Text in a document's first paragraph starts at 16, after the section and column controls.
+        [void]$Hwp.SelectText(0, 16, 0, 22); [void]$Hwp.HAction.Run('Delete')
         [void]$Hwp.HAction.Run('MoveDocEnd')
         $set = $Hwp.HParameterSet.HInsertText; $set.Text = ' delta'; [void]$Hwp.HAction.Execute('InsertText', $set.HSet)
     }

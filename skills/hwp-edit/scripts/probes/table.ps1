@@ -37,7 +37,7 @@ function Invoke-HwpProbe {
     $Hwp.HAction.Run('BreakPara') | Out-Null
     Add-ProbeText 'next paragraph'
 
-    $xml = Read-HwpMarkup $Hwp
+    $xml = Read-HwpXmlDocument $Hwp
     $node = $xml.SelectSingleNode('//TABLE')
 
     # A second table asking for a different outside margin, then a correction through TablePropertyDialog.
@@ -50,12 +50,12 @@ function Invoke-HwpProbe {
     $secondTable.SetItem('TreatAsChar', 1)
     foreach ($side in 'Left','Right','Top','Bottom') { $secondTable.SetItem("OutsideMargin$side", 140) }
     $second.Execute($secondSet) | Out-Null
-    $secondAsCreated = @((Read-HwpMarkup $Hwp).SelectNodes('//TABLE'))[1].SelectSingleNode('./SHAPEOBJECT/OUTSIDEMARGIN').OuterXml
+    $secondAsCreated = @((Read-HwpXmlDocument $Hwp).SelectNodes('//TABLE'))[1].SelectSingleNode('./SHAPEOBJECT/OUTSIDEMARGIN').OuterXml
     $shape = $Hwp.HParameterSet.HShapeObject
     $Hwp.HAction.GetDefault('TablePropertyDialog', $shape.HSet) | Out-Null
     foreach ($side in 'Left','Right','Top','Bottom') { $shape.HSet.SetItem("OutsideMargin$side", 567) }
     $corrected = $Hwp.HAction.Execute('TablePropertyDialog', $shape.HSet)
-    $secondAfterDialog = @((Read-HwpMarkup $Hwp).SelectNodes('//TABLE'))[1].SelectSingleNode('./SHAPEOBJECT/OUTSIDEMARGIN').OuterXml
+    $secondAfterDialog = @((Read-HwpXmlDocument $Hwp).SelectNodes('//TABLE'))[1].SelectSingleNode('./SHAPEOBJECT/OUTSIDEMARGIN').OuterXml
 
     return [ordered]@{
         secondTable = [ordered]@{ requested = 140; asCreated = $secondAsCreated; dialogReturned = [bool]$corrected; dialogRequested = 567; afterDialog = $secondAfterDialog }

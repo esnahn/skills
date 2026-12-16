@@ -22,7 +22,7 @@ function Invoke-HwpProbe {
     $set.FillAttr.WinBrushFaceStyle = -1
     $returned = $Hwp.HAction.Execute('CellBorderFill', $set.HSet)
 
-    $xml = Read-HwpMarkup $Hwp
+    $xml = Read-HwpXmlDocument $Hwp
     $cell = $xml.SelectSingleNode('//TABLE/ROW/CELL')
     $fill = $xml.SelectSingleNode("//BORDERFILLLIST/BORDERFILL[@Id='$($cell.GetAttribute('BorderFill'))']")
     $leftColor = [int]$fill.SelectSingleNode('./LEFTBORDER').GetAttribute('Color')

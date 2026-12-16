@@ -2,7 +2,9 @@
 param(
     [Parameter(Mandatory=$true)][string]$ProbeScript,
     [Parameter(Mandatory=$true)][string]$OutputPath,
-    [string]$InputPath
+    [string]$InputPath,
+    # Replace an existing JSON record at OutputPath instead of refusing.
+    [switch]$Overwrite
 )
 # Runs one probe in an owned Hancom process, on a blank document or on a private copy of InputPath.
 # Nothing is saved or published; the JSON record at OutputPath is the only output.
@@ -11,7 +13,10 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'hancom-session.ps1')
 
 $output = [IO.Path]::GetFullPath($OutputPath)
-if (Test-Path -LiteralPath $output) { throw 'Output already exists; choose a new path.' }
+if (Test-Path -LiteralPath $output) {
+    if (-not $Overwrite -or -not [IO.File]::Exists($output)) { throw 'Output already exists; choose a new path or pass -Overwrite.' }
+    Remove-Item -LiteralPath $output
+}
 if (-not [IO.Directory]::Exists([IO.Path]::GetDirectoryName($output))) { throw 'Output parent directory must exist.' }
 $probePath = (Resolve-Path -LiteralPath $ProbeScript).Path
 $source = $null; $format = $null; $sourceHash = $null

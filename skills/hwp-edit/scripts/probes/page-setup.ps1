@@ -2,7 +2,7 @@
 # Ledger: references/verified-api.md (PageSetup).
 function Invoke-HwpProbe {
     param($Hwp)
-    $before = (Read-HwpMarkup $Hwp).SelectSingleNode('//PAGEDEF')
+    $before = (Read-HwpXmlDocument $Hwp).SelectSingleNode('//PAGEDEF')
     $set = $Hwp.HParameterSet.HSecDef
     $Hwp.HAction.GetDefault('PageSetup', $set.HSet) | Out-Null
     # A4 portrait, 20 mm left/right, 15 mm top/bottom, 10 mm header/footer (1 mm = 283.465 HWPUNIT).
@@ -18,7 +18,7 @@ function Invoke-HwpProbe {
     $set.HSet.SetItem('ApplyClass', 24)
     $set.HSet.SetItem('ApplyTo', 3)
     $returned = $Hwp.HAction.Execute('PageSetup', $set.HSet)
-    $after = (Read-HwpMarkup $Hwp).SelectSingleNode('//PAGEDEF')
+    $after = (Read-HwpXmlDocument $Hwp).SelectSingleNode('//PAGEDEF')
     $margin = $after.SelectSingleNode('./PAGEMARGIN')
     return [ordered]@{
         executeReturned = [bool]$returned

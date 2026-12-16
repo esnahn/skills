@@ -22,7 +22,7 @@ function Invoke-HwpProbe {
         return [string]$Hwp.GetTextFile('TEXT', 'saveblock')
     }
     function Get-ProbeRuns([int]$Index) {
-        $xml = Read-HwpMarkup $Hwp
+        $xml = Read-HwpXmlDocument $Hwp
         $para = @($xml.SelectNodes('//BODY/SECTION/P'))[$Index]
         @($para.SelectNodes('./TEXT') | ForEach-Object {
             $shape = $xml.SelectSingleNode("//CHARSHAPELIST/CHARSHAPE[@Id='$($_.GetAttribute('CharShape'))']")

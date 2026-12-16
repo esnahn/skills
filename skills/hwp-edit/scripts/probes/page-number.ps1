@@ -14,7 +14,7 @@ function Invoke-HwpProbe {
     $hiding.Fields = 0x20        # page number
     $hidingReturned = $Hwp.HAction.Execute('PageHiding', $hiding.HSet)
 
-    $xml = Read-HwpMarkup $Hwp
+    $xml = Read-HwpXmlDocument $Hwp
     return [ordered]@{
         executeReturned = [ordered]@{ PageNumPos = [bool]$numberReturned; PageHiding = [bool]$hidingReturned }
         pageNum = @($xml.SelectNodes('//PAGENUM') | ForEach-Object { $_.OuterXml })

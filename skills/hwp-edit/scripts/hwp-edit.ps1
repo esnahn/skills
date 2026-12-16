@@ -6,8 +6,11 @@ param(
     [string]$PlanPath,
     [string]$TaskScript,
     [ValidateRange(72,600)][int]$Dpi = 150,
-    [int[]]$Pages,
-    [switch]$AllowTableGeometryChange
+    # String, not int[]: "pwsh -File ... -Pages 1,2,3" passes one string "1,2,3", which int[] binding reads as 123.
+    [string[]]$Pages,
+    [switch]$AllowTableGeometryChange,
+    # Inspect and Render only: reuse an existing output folder (earlier page-*.png and pages.json are removed).
+    [switch]$Overwrite
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -89,12 +92,26 @@ function Assert-ProtectedFields($Hwp, $Before, $Plan) {
 }
 
 if ($AllowTableGeometryChange -and $Mode -ne 'Edit') { throw 'AllowTableGeometryChange is supported only in Edit mode.' }
+if ($Overwrite -and $Mode -notin @('Inspect','Render')) { throw 'Overwrite is supported only in Inspect and Render modes.' }
+$pageNumbers = @(foreach ($item in @($Pages | Where-Object { $_ })) {
+    foreach ($part in ($item -split '[,\s]+' | Where-Object { $_ })) {
+        $number = 0
+        if (-not [int]::TryParse($part, [ref]$number)) { throw "Invalid page: $part" }
+        $number
+    }
+})
 $plan = $null
 if ($Mode -in @('Fill','ValidatePlan')) { $plan = Read-Plan $PlanPath }
 if ($Mode -eq 'ValidatePlan') { Write-Output 'Plan valid; Hancom was not started.'; return }
 if (-not $OutputPath) { throw 'OutputPath is required.' }
 $output = [IO.Path]::GetFullPath($OutputPath)
-if (Test-Path -LiteralPath $output) { throw 'Output already exists; choose a new path.' }
+if (Test-Path -LiteralPath $output) {
+    if (-not $Overwrite) { throw 'Output already exists; choose a new path or pass -Overwrite (Inspect, Render).' }
+    if (-not [IO.Directory]::Exists($output)) { throw 'Output exists and is not a folder.' }
+    foreach ($stale in @(Get-ChildItem -LiteralPath $output -File | Where-Object { $_.Name -match '^(page-\d{4}\.(png|bmp)|pages\.json|document\.(xml|txt)|inspection\.json)$' })) {
+        Remove-Item -LiteralPath $stale.FullName
+    }
+}
 if (-not [IO.Directory]::Exists([IO.Path]::GetDirectoryName($output))) { throw 'Output parent directory must exist.' }
 $source = $null; $sourceHash = $null
 if ($Mode -eq 'Create') {
@@ -142,19 +159,27 @@ try {
         Open-HwpDocument $hwp $temporary $format
         Assert-Task $hwp
     } elseif ($Mode -eq 'Inspect') {
-        $xml = Read-HwpMarkup $hwp
+        $xml = Read-HwpXmlDocument $hwp
         $xml.Save((Join-Path $output 'document.xml'))
         [IO.File]::WriteAllText((Join-Path $output 'document.txt'), (Get-HwpTextExport $hwp 'TEXT' ''), [Text.UTF8Encoding]::new($false))
         $fields = foreach ($name in ([string]$hwp.GetFieldList(1,0)).Split([char]2)) {
             if ($name) { [ordered]@{name=$name; text=(Get-FieldValue $hwp $name)} }
         }
+        $textColors = @{}
+        foreach ($shape in $xml.SelectNodes('//CHARSHAPELIST/CHARSHAPE')) { $textColors[$shape.GetAttribute('Id')] = $shape.GetAttribute('TextColor') }
         $tables = foreach ($table in $xml.SelectNodes('//TABLE')) {
             $cells = foreach ($cell in $table.SelectNodes('./ROW/CELL')) {
                 $attrs = [ordered]@{}; foreach ($attr in $cell.Attributes) { $attrs[$attr.Name] = $attr.Value }
                 $paragraphs = foreach ($p in $cell.SelectNodes('./PARALIST/P')) {
                     -join @($p.SelectNodes('./TEXT/CHAR') | ForEach-Object { $_.InnerText })
                 }
-                [ordered]@{path=(Get-NodePath $cell); attributes=$attrs; paragraphs=@($paragraphs); nestedTables=$cell.SelectNodes('.//TABLE').Count}
+                # Text runs with their CHARSHAPE TextColor (0x00BBGGRR; blue = 16711680, red = 255), for forms
+                # whose meaning is carried by colour, e.g. added vs tentative entries in a schedule table.
+                $runs = foreach ($run in $cell.SelectNodes('./PARALIST/P/TEXT')) {
+                    $text = -join @($run.SelectNodes('./CHAR') | ForEach-Object { $_.InnerText })
+                    if ($text) { [ordered]@{text=$text; textColor=[long]$textColors[$run.GetAttribute('CharShape')]} }
+                }
+                [ordered]@{path=(Get-NodePath $cell); attributes=$attrs; paragraphs=@($paragraphs); runs=@($runs); nestedTables=$cell.SelectNodes('.//TABLE').Count}
             }
             [ordered]@{path=(Get-NodePath $table); cells=@($cells)}
         }
@@ -165,7 +190,7 @@ try {
         # visited the end of the document (verified-api.md, CreatePageImage). The snapshot is never saved.
         $hwp.HAction.Run('MoveDocEnd') | Out-Null
         $count = [int]$hwp.PageCount
-        $chosen = if ($Pages -and $Pages.Count) { @($Pages | Select-Object -Unique) } else { @(1..$count) }
+        $chosen = if ($pageNumbers.Count) { @($pageNumbers | Select-Object -Unique) } else { @(1..$count) }
         foreach ($page in $chosen) { if ($page -lt 1 -or $page -gt $count) { throw "Invalid page: $page; document has $count pages." } }
         $images = foreach ($page in $chosen) {
             $stem = Join-Path $output ('page-{0:D4}' -f $page)
@@ -177,7 +202,7 @@ try {
         }
         Write-JsonFile ([ordered]@{source=$source; sourceSha256=$sourceHash; hancomBuild=$owner.Build; dpi=$Dpi; images=@($images); visuallyReviewed=$false}) (Join-Path $output 'pages.json')
     } else {
-        $geometry = Get-Geometry (Read-HwpMarkup $hwp)
+        $geometry = Get-Geometry (Read-HwpXmlDocument $hwp)
         if ($Mode -eq 'Fill') {
             $fieldSnapshot = Get-FieldSnapshot $hwp
             Assert-Fields $hwp $plan $false
@@ -192,7 +217,7 @@ try {
             Assert-Fields $hwp $plan $true
             Assert-ProtectedFields $hwp $fieldSnapshot $plan
         } else { Assert-Task $hwp }
-        if (-not $AllowTableGeometryChange -and (Get-Geometry (Read-HwpMarkup $hwp)) -cne $geometry) { throw 'Table nesting/geometry changed; result was not published.' }
+        if (-not $AllowTableGeometryChange -and (Get-Geometry (Read-HwpXmlDocument $hwp)) -cne $geometry) { throw 'Table nesting/geometry changed; result was not published.' }
     }
     $success = $true
 } finally {

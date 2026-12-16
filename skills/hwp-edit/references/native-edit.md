@@ -4,11 +4,19 @@
 
 The Edit runner accepts document-specific COM callbacks; it is not a fixed report generator. Locate paragraphs by verified text and context, inspect their current styles, and apply only the requested change. Confirm occurrence counts before global replacement. Use native search/selection and InsertText for text changes; use documented CharShape/ParagraphShape actions for formatting. Before constructing an action, check [verified-api.md](verified-api.md) for the current build; anything missing there gets looked up, probed, and recorded as that file describes. Do not assume document positions survive an earlier insertion or deletion.
 
-The verification callback must independently re-locate the targets and check the intended text, formatting, or structure before saving and again after reopen; `Read-HwpMarkup $Hwp` returns the open document as HWPML for checking shapes and structure. Preserve unrelated sections, headers, footers, images, fields, and native controls. For requested table geometry edits, `-AllowTableGeometryChange` suppresses only the default geometry equality check; the callback must assert the expected replacement geometry and unaffected tables.
+The verification callback must independently re-locate the targets and check the intended text, formatting, or structure before saving and again after reopen; `Read-HwpXmlDocument $Hwp` returns the open document as HWPML for checking shapes and structure. Read text with `Get-HwpTextExport $Hwp 'TEXT' ''` (or `'saveblock'`) rather than calling `GetTextFile` directly: on a document that has used 변경 내용 추적, a direct call raises a "선택한 파일 형식으로 저장할까요?" prompt that blocks the hidden Hancom process. Preserve unrelated sections, headers, footers, images, fields, and native controls. For requested table geometry edits, `-AllowTableGeometryChange` suppresses only the default geometry equality check; the callback must assert the expected replacement geometry and unaffected tables.
+
+### Restructuring a block
+
+When an edit adds, removes, or reorders paragraphs, paragraph numbers below the change shift:
+
+1. Edit from the bottom of the document upward, so the paragraph numbers of targets not yet reached stay valid.
+2. To rebuild a block (for example a list whose items change), build the new block right after the old one by copying template paragraphs from the old block and pasting them (verified-api.md, Copying and pasting paragraphs); each copy keeps its template's paragraph and character shapes. Fill the new paragraphs, then delete the old block. Re-locate paragraphs by text after each structural step.
+3. For a paragraph that mixes character sizes, set the sizes explicitly after retyping it (verified-api.md, CharShape).
 
 ## Unnamed, merged, and nested cells
 
-The inventory records each table's XML path and each directly owned cell's attributes, paragraph text, and nested-table count. The row/column attributes describe native geometry. XML order and COM list IDs are different namespaces; never pass an inventory index to `SetPos`.
+The inventory records each table's XML path and each directly owned cell's attributes, paragraph text, text runs with their colour (`runs`: `text`, `textColor` as 0x00BBGGRR, so blue = 16711680 and red = 255), and nested-table count. `document.txt` flattens table cells into lines, so it cannot pair a calendar-style table's dates with their entries: map each entry to its day through the cell's `RowAddr`/`ColAddr` in `inspection.json`. Read colour-coded meaning (for example added versus tentative schedule entries) from `runs`. The row/column attributes describe native geometry. XML order and COM list IDs are different namespaces; never pass an inventory index to `SetPos`.
 
 For task-specific editing, create a UTF-8-with-BOM PowerShell script defining:
 
@@ -27,7 +35,7 @@ function Test-HwpEdit {
 }
 ```
 
-The task script is dot-sourced into the runner's scope, and PowerShell variable names ignore case: give script-scope variables a task-specific prefix (`$script:ReplayMarkup`, not `$script:Source`). The runner freezes its own key variables, so a collision stops the run instead of redirecting it. A function that returns a one-element array hands back the element itself, so wrap such results in `@(...)` before indexing. PowerShell also treats curly quotes (‘ ’ “ ”) as string delimiters, and Korean prose is full of them: keep document text in a UTF-8 JSON file beside the task script and read it with `ConvertFrom-Json`.
+The task script is dot-sourced into the runner's scope, and PowerShell variable names ignore case: give script-scope variables a task-specific prefix (`$script:ReplayMarkup`, not `$script:Source`). The runner freezes its own key variables, so a collision stops the run instead of redirecting it. A function that returns a one-element array hands back the element itself, so wrap such results in `@(...)` before indexing. PowerShell also treats curly quotes (‘ ’ “ ”) as string delimiters, and Korean prose is full of them: keep document text in a UTF-8 JSON file beside the task script and read it with `ConvertFrom-Json`. The runner uses `Set-StrictMode -Version Latest`, so reading a JSON property that an entry leaves out stops the run; test optional properties first with `if ($entry.PSObject.Properties['note']) { ... }`.
 
 Run it with `-Mode Edit -TaskScript <path>`. The runner supplies the open working document. The task adapter must not save, open, close, quit, or publish documents itself. It must define BOTH callbacks. `Test-HwpEdit` runs before saving and after reopening; a dummy true callback does not constitute verification.
 
