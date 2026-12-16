@@ -249,6 +249,12 @@ try {
         if (-not $AllowTableGeometryChange -and (Get-Geometry (Read-HwpXmlDocument $hwp)) -cne $geometry) { throw 'Table nesting/geometry changed; result was not published.' }
     }
     $success = $true
+} catch {
+    # A COM call on a Hancom that was closed or killed fails with an unrelated message; say what happened.
+    if ($null -ne $owner -and -not (Test-OwnedHwpAlive $owner)) {
+        throw "Hancom (process $($owner.ProcessId)) exited during the run; nothing was published. ($($_.Exception.Message))"
+    }
+    throw
 } finally {
     try {
         # Only the Hancom process this run started (or took from an earlier run) is closed or kept; preexisting windows stay open.

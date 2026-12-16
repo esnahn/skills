@@ -84,6 +84,10 @@ try {
     } catch {
         $threw = $true
         $record.error = [string]$_.Exception.Message
+        # A COM call on a Hancom that was closed or killed fails with an unrelated message; say what happened.
+        if ($null -ne $owner -and -not (Test-OwnedHwpAlive $owner)) {
+            $record.error = "Hancom (process $($owner.ProcessId)) exited during the probe. ($($record.error))"
+        }
         $record.errorDetail = (@($_.InvocationInfo.PositionMessage, $_.ScriptStackTrace) | Where-Object { $_ }) -join "`n"
     }
 } finally {
