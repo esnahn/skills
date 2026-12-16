@@ -26,7 +26,7 @@ Find a COM name here, then read its `###` entry under Entries. A name that is no
 | `TableCellBlock`, `TableCellBlockExtend`, `TableColBegin`, `TableColPageUp`, `TableLeftCell`, `TableMergeCell`, `TableRightCell`, `TableUpperCell` | Cell navigation and merging |
 | `TableDeleteRow` | TableDeleteRow |
 | `TablePropertyDialog`, `HShapeObject`, `ShapeTableCell` | TablePropertyDialog |
-| `HSet.SetItem`, `HAction.GetDefault`, `HAction.Execute`, `Read-HwpXmlDocument`, `Select-HwpParagraphText` | Calling from PowerShell |
+| `HSet.SetItem`, `HAction.GetDefault`, `HAction.Execute`, `Read-HwpXmlDocument`, `Select-HwpParagraphText`, `ConvertFrom-HwpTextReference` | Calling from PowerShell |
 
 ## Recording a feature
 
@@ -52,7 +52,7 @@ Re-verifying on a new build (machine setup step 3): `hwp-probe.ps1 -All -OutputP
 
 - Most actions: `$set = $Hwp.HParameterSet.H<SetName>`, `$Hwp.HAction.GetDefault('<Action>', $set.HSet)`, set items through wrapper properties or `$set.HSet.SetItem('<Item>', value)`, then `$Hwp.HAction.Execute('<Action>', $set.HSet)`.
 - `HSet` exposes no `Item` or `CreateItemArray` to PowerShell, and some wrappers lack properties for documented items (`HShapeObject` has no `ShapeType`); set those with `HSet.SetItem` and read results back from markup with `Read-HwpXmlDocument $Hwp` (from `hancom-session.ps1`, available to task scripts and probes). It returns an `XmlDocument`: query it with `SelectNodes`, and match regular expressions against its `.OuterXml`.
-- To select one paragraph's whole text, call `Select-HwpParagraphText $Hwp <para> '<expected text>'` (also from `hancom-session.ps1`). HWPML's `CHAR` text leaves out inline elements such as `<LINEBREAK/>`, which still take a position each, so the end position is not simply the text length. The helper tries the text length plus 0–8 (`-MaxExtra`), compares each block's `saveblock` text with line breaks removed against the expected text, and returns the end position that matches, leaving the block selected; it throws when none matches. Pass `-Start 16` for a document's first paragraph.
+- To select one paragraph's whole text, call `Select-HwpParagraphText $Hwp <para> '<expected text>'` (also from `hancom-session.ps1`). HWPML's `CHAR` text leaves out inline elements such as `<LINEBREAK/>`, which still take a position each, so the end position is not simply the text length. The helper tries the text length plus 0–8 (`-MaxExtra`), compares each block's `saveblock` text with line breaks removed against the expected text, and returns the end position that matches, leaving the block selected; it throws when none matches. Pass `-Start 16` for a document's first paragraph. The `saveblock` text of a block from position 0 starts with the paragraph's bullet or number (`○ `), which is not `CHAR` text, and the TEXT export writes some characters as numeric references (`•` as `&#8226;`); the helper decodes those and, from position 0, accepts a prefix of up to 16 characters before the whole expected text. Verified: 12.0.0.4645, 2026-12-16, on two real documents (an HWPX with bullets and a line break, an HWP with `•`): all 68 plain body paragraphs selected; the line-break paragraph ended at text length + 1.
 - Array items need the action-object route; see TableCreate.
 - verified: 11.0.0.9166, 2026-11-25; 12.0.0.4645, 2026-12-16 (all probes below)
 
@@ -190,6 +190,7 @@ Re-verifying on a new build (machine setup step 3): `hwp-probe.ps1 -All -OutputP
 - Call: `$Hwp.SelectText(p, 0, p + 1, 0)` (paragraph p with its paragraph end), `Run('Copy')`, `Run('Cancel')`, `$Hwp.SetPos(0, q, 0)`, `Run('Paste')`.
 - Observed: the copy goes in as a new paragraph before paragraph q and keeps the source paragraph's paragraph shape and character shapes. On a real document `Copy` now and then returned `False`; waiting briefly (300 ms) and running it again succeeded, so check its return value and retry a few times before failing. `SelectText(p, 0, p, 9999)` does not clamp the end to the paragraph end: it selects nothing (`saveblock` is empty; the return value differs by build, see Selecting and deleting ranges); use `Select-HwpParagraphText` (Calling from PowerShell) to select a paragraph's text.
 - Use: building a block of new paragraphs from template paragraphs (native-edit.md, Restructuring a block).
+- Caution: `Copy` and `Paste` go through the system clipboard. In one `-All` run on 12.0.0.4645 (2026-12-16) `Paste` returned False and nothing was pasted; the next three runs passed. Check the pasted paragraph (as the probe does) and retry once before treating the failure as real.
 - verified: 11.0.0.9166, 2026-12-16 (on a real document); 12.0.0.4645, 2026-12-16 (probe: the copy kept paragraph shape and character shape, the paragraph after it kept its own, and `Copy` succeeded on the first attempt)
 - Probe: `scripts/probes/copy-paste-paragraph.ps1`
 - Manual: `ActionTable_2504` (Copy, Paste); `HwpAutomation_2504` SelectText, SetPos.

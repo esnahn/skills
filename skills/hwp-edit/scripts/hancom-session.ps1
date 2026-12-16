@@ -202,6 +202,11 @@ function Get-HwpTextExport($Hwp, [string]$Format, [string]$Option = '') {
     finally { [void]$Hwp.SetMessageBoxMode($old) }
 }
 
+function ConvertFrom-HwpTextReference([string]$Text) {
+    # The TEXT export writes some characters as numeric references ("•" as "&#8226;"); restore them.
+    return [regex]::Replace($Text, '&#(\d+);', { param($m) [char]::ConvertFromUtf32([int]$m.Groups[1].Value) })
+}
+
 function Read-HwpXmlDocument($Hwp) {
     # The open document as HWPML; task scripts and probes read shapes and structure back from it.
     $xml = New-Object Xml.XmlDocument
@@ -215,13 +220,18 @@ function Select-HwpParagraphText($Hwp, [int]$Para, [string]$Expected, [int]$Star
     # Selects paragraph $Para of the current list from $Start to the end of its text and returns the end
     # position. Inline elements such as <LINEBREAK/> take a position but are missing from HWPML CHAR text,
     # so try the text length plus 0..MaxExtra and keep the block whose text, line breaks removed, matches.
+    # The export of a block from position 0 also starts with the paragraph's bullet or number ("○ "), which
+    # is not CHAR text either; from position 0 a short prefix before the whole expected text is accepted.
+    # The TEXT export writes some characters as numeric references ("•" as "&#8226;"); they are decoded.
     $want = $Expected -replace "[`r`n]", ''
     for ($extra = 0; $extra -le $MaxExtra; $extra++) {
         $end = $Start + $want.Length + $extra
         $Hwp.HAction.Run('Cancel') | Out-Null
         $Hwp.SelectText($Para, $Start, $Para, $end) | Out-Null
-        $got = (Get-HwpTextExport $Hwp 'TEXT' 'saveblock') -replace "[`r`n]", ''
+        $got = ConvertFrom-HwpTextReference ((Get-HwpTextExport $Hwp 'TEXT' 'saveblock') -replace "[`r`n]", '')
         if ($got -ceq $want) { return $end }
+        if ($Start -eq 0 -and $want.Length -gt 0 -and $got.Length -gt $want.Length -and $got.Length - $want.Length -le 16 -and
+            $got.EndsWith($want, [StringComparison]::Ordinal)) { return $end }
     }
     $Hwp.HAction.Run('Cancel') | Out-Null
     throw "Paragraph $Para text did not match the expected text within $MaxExtra extra positions."
