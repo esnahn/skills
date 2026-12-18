@@ -1,6 +1,8 @@
 ﻿# Shared Hancom COM helpers (dot-source this file).
-# Each run starts its own HWP process and only ever closes that process.
-# Hancom windows the user already has open are recorded and never touched.
+# Invoke-HwpRun is how runners use Hancom: it starts or reuses an owned Hancom, guards it with watchdogs
+# (hwp-watchdog.ps1), works on a private snapshot, and publishes only on success. The process functions
+# behind it are its own; the document helpers (text export, HWPML, selection, blocks) are for task scripts
+# and probes. Hancom windows the user already has open are recorded and never touched.
 Set-StrictMode -Version Latest
 
 if (-not ('HwpEdit.NativeWindow' -as [type])) {
@@ -212,31 +214,22 @@ function Start-OwnedHwp {
     }
 }
 
-function Start-HwpWatchdog($Owner, [int]$Seconds) {
-    # A Hancom dialog blocks the COM call it interrupts, and so the whole run. A separate hidden process
-    # stops the owned Hancom (PID plus start time) after $Seconds; the blocked call then fails and the run
-    # unwinds without publishing. Exit code 3 means the watchdog stopped Hancom.
-    if ($null -eq $Owner -or $Seconds -le 0) { return $null }
-    $command = "Start-Sleep -Seconds $Seconds; `$p = Get-Process -Id $($Owner.ProcessId) -ErrorAction SilentlyContinue; " +
-        "if (`$p -and `$p.StartTime.ToFileTimeUtc() -eq $($Owner.StartTime)) { Stop-Process -Id $($Owner.ProcessId) -Force; exit 3 }; exit 0"
-    $shell = (Get-Process -Id $PID).Path
-    return Start-Process -FilePath $shell -ArgumentList '-NoProfile','-NonInteractive','-Command',$command -WindowStyle Hidden -PassThru
+function Start-HwpWatchdog($Owner, [int]$Seconds, [string]$RotName) {
+    # hwp-watchdog.ps1 in a hidden process for the owned Hancom (PID plus start time): without $RotName the
+    # run watchdog (-Mode Run), which stops Hancom when a dialog has blocked the run for $Seconds; with it
+    # the idle watchdog (-Mode Idle), which ends a kept Hancom no run has taken within $Seconds.
+    $arguments = @('-NoProfile','-NonInteractive','-STA','-File',(Join-Path $PSScriptRoot 'hwp-watchdog.ps1'),
+        '-ProcessId',$Owner.ProcessId,'-StartTime',$Owner.StartTime,'-Seconds',$Seconds)
+    $arguments += $(if ($RotName) { @('-Mode','Idle','-RotName',$RotName) } else { @('-Mode','Run') })
+    return Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $arguments -WindowStyle Hidden -PassThru
 }
 
 function Stop-HwpWatchdog($Watchdog) {
-    # Returns $true when the watchdog had already stopped Hancom (timeout), $false otherwise.
+    # Ends a run watchdog. Returns $true when it had already stopped Hancom (timeout, exit code 3).
     if ($null -eq $Watchdog) { return $false }
     if ($Watchdog.HasExited) { return ($Watchdog.ExitCode -eq 3) }
     Stop-Process -Id $Watchdog.Id -Force -ErrorAction SilentlyContinue
     return $false
-}
-
-function Initialize-OwnedHwp($Owner) {
-    # The security module must be accepted before any document is opened.
-    # The window is already hidden (Start-OwnedHwp); setting Visible here would only move the focus.
-    # A kept Hancom (Use-KeptHwp) has it from the run that started it, and a second RegisterModule returns false.
-    if ($Owner.Reused) { return }
-    if (-not $Owner.Hwp.RegisterModule('FilePathCheckDLL','FilePathCheckerModuleExample')) { throw 'RegisterModule failed.' }
 }
 
 function Open-HwpDocument($Hwp, [string]$Path, [string]$Format) {
@@ -380,15 +373,15 @@ function Stop-OwnedHwp($Owner, [switch]$ClearDocument) {
     }
 }
 
-function Enter-HwpKeeperLock {
-    # Serializes taking a kept Hancom (Use-KeptHwp) against its keeper quitting it (hwp-keeper.ps1).
+function Enter-HwpKeptHancomLock {
+    # Serializes taking a kept Hancom (Use-KeptHwp) against its idle watchdog ending it (hwp-watchdog.ps1).
     $mutex = [Threading.Mutex]::new($false, 'Local\HwpEditKeptHancom')
     try { if (-not $mutex.WaitOne(60000)) { $mutex.Dispose(); throw 'Timed out waiting for the kept-Hancom lock.' } }
     catch [Threading.AbandonedMutexException] { }
     return $mutex
 }
 
-function Exit-HwpKeeperLock($Mutex) {
+function Exit-HwpKeptHancomLock($Mutex) {
     if ($null -ne $Mutex) { $Mutex.ReleaseMutex(); $Mutex.Dispose() }
 }
 
@@ -405,27 +398,32 @@ function Test-HwpHoldsNoDocument($Hwp) {
     return ([int]$documents.Count -eq 1 -and -not [string]$documents.Item(0).Path)
 }
 
-function Get-HwpKeeper {
-    # Keeper processes (hwp-keeper.ps1) of this user, with the Hancom each one keeps.
+function Get-HwpIdleWatchdog {
+    # Idle watchdogs (hwp-watchdog.ps1 -Mode Idle, Save-KeptHwp) of this user, with the Hancom each one
+    # keeps, read from their command lines; run watchdogs (-Mode Run) are skipped.
     foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name='pwsh.exe' OR Name='powershell.exe'")) {
         $line = [string]$process.CommandLine
-        if ($line -notmatch 'hwp-keeper\.ps1' -or $line -notmatch '-ProcessId\s+(\d+)\s+-StartTime\s+(\d+)\s+-RotName\s+(\S+)') { continue }
-        [pscustomobject]@{ KeeperId = [int]$process.ProcessId; ProcessId = [int]$Matches[1]; StartTime = [long]$Matches[2]; RotName = $Matches[3] }
+        if ($line -notmatch 'hwp-watchdog\.ps1' -or $line -notmatch '\s-Mode\s+Idle(\s|$)') { continue }
+        $id = [regex]::Match($line, '\s-ProcessId\s+(\d+)'); $start = [regex]::Match($line, '\s-StartTime\s+(\d+)')
+        $rot = [regex]::Match($line, '\s-RotName\s+(\S+)')
+        if (-not ($id.Success -and $start.Success -and $rot.Success)) { continue }
+        [pscustomobject]@{ WatchdogId = [int]$process.ProcessId; ProcessId = [int]$id.Groups[1].Value
+            StartTime = [long]$start.Groups[1].Value; RotName = $rot.Groups[1].Value }
     }
 }
 
 function Use-KeptHwp {
     # The Hancom an earlier run kept (Save-KeptHwp), reattached through the Running Object Table, or $null.
     # A new COM object would start another Hancom: the kept one accepts one connection per start.
-    # Its keeper is stopped first, so it cannot quit Hancom during this run.
-    $lock = Enter-HwpKeeperLock
+    # Its idle watchdog is stopped first, so it cannot end Hancom during this run.
+    $lock = Enter-HwpKeptHancomLock
     try {
-        foreach ($keeper in @(Get-HwpKeeper)) {
-            if (-not (Test-OwnedHwpAlive $keeper)) { continue }
+        foreach ($idle in @(Get-HwpIdleWatchdog)) {
+            if (-not (Test-OwnedHwpAlive $idle)) { continue }
             $hwp = $null
             try {
-                $hwp = [HwpEdit.Rot]::Bind($keeper.RotName)
-                if ($null -eq $hwp -or (Get-HwpObjectProcessId $hwp) -ne $keeper.ProcessId -or -not (Test-HwpHoldsNoDocument $hwp)) {
+                $hwp = [HwpEdit.Rot]::Bind($idle.RotName)
+                if ($null -eq $hwp -or (Get-HwpObjectProcessId $hwp) -ne $idle.ProcessId -or -not (Test-HwpHoldsNoDocument $hwp)) {
                     if ($null -ne $hwp) { [Runtime.InteropServices.Marshal]::FinalReleaseComObject($hwp) | Out-Null }
                     continue
                 }
@@ -433,33 +431,27 @@ function Use-KeptHwp {
                 if ($null -ne $hwp) { [Runtime.InteropServices.Marshal]::FinalReleaseComObject($hwp) | Out-Null }
                 continue
             }
-            Stop-Process -Id $keeper.KeeperId -Force -ErrorAction SilentlyContinue
-            $process = Get-Process -Id $keeper.ProcessId
+            Stop-Process -Id $idle.WatchdogId -Force -ErrorAction SilentlyContinue
+            $process = Get-Process -Id $idle.ProcessId
             $executable = [string]$process.Path
             $build = if ($executable) { [string](Get-Item -LiteralPath $executable).VersionInfo.FileVersion } else { '' }
             return [pscustomobject]@{
-                Hwp = $hwp; ProcessId = $keeper.ProcessId; StartTime = $keeper.StartTime
-                Preexisting = @((Get-HwpProcessTable).Keys | Where-Object { $_ -ne $keeper.ProcessId }); Extra = @()
+                Hwp = $hwp; ProcessId = $idle.ProcessId; StartTime = $idle.StartTime
+                Preexisting = @((Get-HwpProcessTable).Keys | Where-Object { $_ -ne $idle.ProcessId }); Extra = @()
                 Executable = $executable; Build = $(if ($build) { $build } else { 'unknown' })
-                Reused = $true; RotName = $keeper.RotName; RotBefore = @()
+                Reused = $true; RotName = $idle.RotName; RotBefore = @()
             }
         }
         return $null
-    } finally { Exit-HwpKeeperLock $lock }
-}
-
-function Start-HwpRun {
-    # The Hancom for one run: the one an earlier run kept, or a new one.
-    $owner = Use-KeptHwp
-    if ($null -eq $owner) { $owner = Start-OwnedHwp }
-    return $owner
+    } finally { Exit-HwpKeptHancomLock $lock }
 }
 
 function Save-KeptHwp($Owner, [int]$Seconds) {
-    # Ends a run that went well without quitting Hancom: its document is discarded and a keeper process
-    # (hwp-keeper.ps1) quits it after $Seconds unless a later run takes it first. Starting Hancom is what
+    # Ends a run that went well without quitting Hancom: its document is discarded and an idle watchdog
+    # (hwp-watchdog.ps1) ends it after $Seconds unless a later run takes it first. Starting Hancom is what
     # takes the user's foreground, so a kept one spares the next runs that. Returns 'kept', or what
-    # Stop-OwnedHwp returns when Hancom cannot be kept ($Seconds 0, or it is not in a reusable state).
+    # Stop-OwnedHwp returns when Hancom cannot be kept ($Seconds 0, not in a reusable state, or its idle
+    # watchdog did not start: a kept Hancom is never left without one).
     if ($null -eq $Owner) { return 'none' }
     if ($Seconds -le 0) { return (Stop-OwnedHwp $Owner -ClearDocument) }
     $hwp = $Owner.Hwp; $rotName = $Owner.RotName
@@ -476,14 +468,128 @@ function Save-KeptHwp($Owner, [int]$Seconds) {
             }
         }
         if (-not $rotName) { throw 'not in the Running Object Table' }
+        Start-HwpWatchdog $Owner $Seconds $rotName | Out-Null
     } catch { return (Stop-OwnedHwp $Owner -ClearDocument) }
     [Runtime.InteropServices.Marshal]::FinalReleaseComObject($hwp) | Out-Null
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()
     foreach ($other in @($Owner.Extra)) {
         if ($null -ne $other -and (Test-OwnedHwpAlive $other)) { Stop-Process -Id $other.ProcessId -Force -ErrorAction SilentlyContinue }
     }
-    $shell = (Get-Process -Id $PID).Path
-    Start-Process -FilePath $shell -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-STA','-File',
-        (Join-Path $PSScriptRoot 'hwp-keeper.ps1'),'-ProcessId',$Owner.ProcessId,'-StartTime',$Owner.StartTime,'-RotName',$rotName,'-Seconds',$Seconds | Out-Null
     return 'kept'
+}
+
+function Add-HwpRunFailure($Failure, [string]$Message) {
+    # A failure (ErrorRecord) whose message leads with $Message, keeping the earlier failure's message and
+    # exception inside it.
+    $inner = if ($null -ne $Failure) { $Failure.Exception } else { $null }
+    $text = if ($null -ne $inner) { "$Message ($($inner.Message))" } else { $Message }
+    return [Management.Automation.ErrorRecord]::new([Exception]::new($text, $inner), 'HwpRun', 'NotSpecified', $null)
+}
+
+function Invoke-HwpRun {
+    # One run against a Hancom this skill owns: the one an earlier run kept (Use-KeptHwp), or a new hidden
+    # one (Start-OwnedHwp). Hancom windows the user has open are never touched.
+    #
+    # -SourcePath: an .hwp/.hwpx to work on. Hancom opens a private snapshot of it in -WorkFolder; the source
+    #   is never written, and it must hash the same before and after the run (-ExpectedSourceHash, when the
+    #   caller has already checked the source against something). Without it Hancom's blank document is used.
+    # -Work { param($Hwp) ... }: the work, given the Hancom COM object; its output is the result's Value.
+    # -Verify { param($Hwp) ... } with -PublishPath: after Work, the document is saved in its own format
+    #   (the source's extension, or PublishPath's for a new document), cleared, reopened and given to Verify,
+    #   which throws to reject it. A run that raised no error then moves the saved file to PublishPath.
+    # -TimeoutSeconds: a run watchdog stops Hancom after this long, since a dialog Hancom raises blocks the
+    #   run until someone answers it (0 = no limit).
+    # -KeepHancomSeconds: after a run that raised no error, Hancom is kept this long for the next run, since
+    #   starting Hancom takes the user's foreground (0 = quit it). A run that raised an error always ends it.
+    # -NewHancom: start a new Hancom even when one is kept (setup tests a newly registered module this way).
+    #
+    # Invalid arguments throw. Everything that goes wrong during the run is returned instead:
+    #   Ok          $true when nothing went wrong and, with PublishPath, the file was published.
+    #   Value       Work's output.
+    #   Failure     $null, or an ErrorRecord: Work's or Verify's own, or one whose message says what happened
+    #               (Hancom exited, the run timed out, Hancom had to be stopped, the source changed).
+    #   Detail      Position and script stack of the first error, for finding it in a task script or probe.
+    #   Build, Executable, ProcessId   The Hancom the run used ($null if none started).
+    param(
+        [Parameter(Mandatory=$true)][scriptblock]$Work,
+        [string]$SourcePath,
+        [string]$ExpectedSourceHash,
+        [scriptblock]$Verify,
+        [string]$PublishPath,
+        [string]$WorkFolder,
+        [int]$TimeoutSeconds = 900,
+        [int]$KeepHancomSeconds = 600,
+        [switch]$NewHancom
+    )
+    # Work and Verify see this function's variables (PowerShell scopes are dynamic), so they all start with
+    # "run" to stay out of the callers' way.
+    if (($null -ne $Verify) -ne [bool]$PublishPath) { throw 'Invoke-HwpRun: Verify and PublishPath go together.' }
+    $runFormat = $null; $runSnapshot = $null
+    $runDocument = if ($SourcePath) { $SourcePath } elseif ($PublishPath) { $PublishPath } else { $null }
+    if ($runDocument) {
+        $runFormat = Get-HwpDocumentFormat $runDocument
+        if (-not $WorkFolder) { $WorkFolder = if ($PublishPath) { [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($PublishPath)) } }
+        if (-not $WorkFolder -or -not [IO.Directory]::Exists($WorkFolder)) { throw 'Invoke-HwpRun: WorkFolder must be an existing folder.' }
+        $runSnapshot = Join-Path $WorkFolder ('.hwp-run-' + [Guid]::NewGuid().ToString('N') + [IO.Path]::GetExtension($runDocument).ToLowerInvariant())
+    }
+    Assert-HwpAutomationHost
+    $runHash = $null
+    if ($SourcePath) { $runHash = if ($ExpectedSourceHash) { $ExpectedSourceHash } else { Get-SharedFileHash $SourcePath } }
+
+    $runOwner = $null; $runWatchdog = $null; $runValue = $null; $runFailure = $null; $runDetail = $null
+    try {
+        try {
+            if ($SourcePath) {
+                Copy-SharedFile $SourcePath $runSnapshot
+                if ((Get-SharedFileHash $runSnapshot) -cne $runHash) { throw 'Source changed before or while it was copied; check it and try again.' }
+            }
+            if (-not $NewHancom) { $runOwner = Use-KeptHwp }
+            if ($null -eq $runOwner) { $runOwner = Start-OwnedHwp }
+            if ($TimeoutSeconds -gt 0) { $runWatchdog = Start-HwpWatchdog $runOwner $TimeoutSeconds }
+            # The security module must be accepted before any document is opened. A kept Hancom has it from
+            # the run that started it, and a second RegisterModule returns false.
+            if (-not $runOwner.Reused -and -not $runOwner.Hwp.RegisterModule('FilePathCheckDLL','FilePathCheckerModuleExample')) {
+                throw 'Hancom rejected the security module (RegisterModule returned false).'
+            }
+            if ($SourcePath) { Open-HwpDocument $runOwner.Hwp $runSnapshot $runFormat }
+            $runValue = & $Work $runOwner.Hwp
+            if ($null -ne $Verify) {
+                if (-not $runOwner.Hwp.SaveAs($runSnapshot, $runFormat, '')) { throw 'Save failed.' }
+                $runOwner.Hwp.Clear(1) | Out-Null
+                Open-HwpDocument $runOwner.Hwp $runSnapshot $runFormat
+                & $Verify $runOwner.Hwp | Out-Null
+            }
+        } catch {
+            $runFailure = $_
+            $runDetail = (@($_.InvocationInfo.PositionMessage, $_.ScriptStackTrace) | Where-Object { $_ }) -join "`n"
+            # A COM call on a Hancom that was closed or killed fails with an unrelated message; say what happened.
+            if ($null -ne $runOwner -and -not (Test-OwnedHwpAlive $runOwner)) {
+                $runFailure = Add-HwpRunFailure $runFailure "Hancom (process $($runOwner.ProcessId)) exited during the run."
+            }
+        }
+    } finally {
+        try {
+            if (Stop-HwpWatchdog $runWatchdog) {
+                $runFailure = Add-HwpRunFailure $runFailure "Timed out after $TimeoutSeconds s; a Hancom dialog may have been waiting. The owned Hancom was stopped."
+            }
+            if ($null -ne $runOwner) {
+                $runExit = if ($null -eq $runFailure) { Save-KeptHwp $runOwner $KeepHancomSeconds } else { Stop-OwnedHwp $runOwner -ClearDocument }
+                if ($runExit -eq 'terminated') { $runFailure = Add-HwpRunFailure $runFailure 'The owned Hancom did not exit normally and was stopped.' }
+            }
+            if ($SourcePath -and (Get-SharedFileHash $SourcePath) -cne $runHash) { $runFailure = Add-HwpRunFailure $runFailure 'Source changed during the run.' }
+            if ($null -eq $runFailure -and $PublishPath) { [IO.File]::Move($runSnapshot, $PublishPath) }
+        } catch {
+            if ($null -eq $runDetail) { $runDetail = (@($_.InvocationInfo.PositionMessage, $_.ScriptStackTrace) | Where-Object { $_ }) -join "`n" }
+            $runFailure = Add-HwpRunFailure $runFailure $_.Exception.Message
+        } finally {
+            if ($runSnapshot -and [IO.File]::Exists($runSnapshot)) { Remove-Item -LiteralPath $runSnapshot }
+        }
+    }
+    if ($null -ne $runFailure -and $PublishPath) { $runFailure = Add-HwpRunFailure $runFailure 'Nothing was published.' }
+    return [pscustomobject]@{
+        Ok = ($null -eq $runFailure); Value = $runValue; Failure = $runFailure; Detail = $runDetail
+        Build = $(if ($null -ne $runOwner) { $runOwner.Build } else { $null })
+        Executable = $(if ($null -ne $runOwner) { $runOwner.Executable } else { $null })
+        ProcessId = $(if ($null -ne $runOwner) { $runOwner.ProcessId } else { $null })
+    }
 }

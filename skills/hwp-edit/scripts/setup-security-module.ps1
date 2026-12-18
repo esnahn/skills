@@ -72,15 +72,10 @@ try {
     $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($subKey)
     try { $key.SetValue($moduleName,$destination,[Microsoft.Win32.RegistryValueKind]::String) }
     finally { $key.Dispose() }
-    # A separate owned Hancom process tests the module; open user windows are left alone.
-    $owner = $null; $exit = $null
-    try {
-        $owner = Start-OwnedHwp
-        if (-not $owner.Hwp.RegisterModule('FilePathCheckDLL',$moduleName)) { throw 'Hancom rejected the security module.' }
-    } finally {
-        $exit = Stop-OwnedHwp $owner
-    }
-    if ($exit -eq 'terminated') { throw 'Owned Hancom did not exit normally; registration will be restored.' }
+    # A new owned Hancom process tests the module (Invoke-HwpRun registers it before any work; a kept Hancom
+    # registered the old one already) and is quit afterwards; open user windows are left alone.
+    $test = Invoke-HwpRun -Work { param($Hwp) } -NewHancom -KeepHancomSeconds 0 -TimeoutSeconds 300
+    if (-not $test.Ok) { throw $test.Failure }
 } catch {
     $primary = $_
     if ($mutationStarted) {
