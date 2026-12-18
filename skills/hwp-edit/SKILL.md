@@ -16,10 +16,10 @@ To read only the text: unzip a `.hwpx` and read its `<hp:t>` elements (no Hancom
 Finish this before the first edit on a machine; repeat step 3 whenever a runner reports a Hancom build that no ledger entry lists.
 
 1. Hancom COM registration and security module: `scripts/setup-security-module.ps1 -Mode Check` reports both (`ComRegistered`, `Registered`); for anything missing, follow [security-module.md](references/security-module.md).
-2. API manuals: `scripts/setup-api-manuals.ps1 -Mode Check`. For any manual not `Verified`, ask the user either for a folder holding copies (`-Mode Install -From <folder>`) or for approval to download from the official archive (names, source, and sizes in [api-sources.md](references/api-sources.md); `-Mode Install -Download`). Reading them needs poppler: `pdftotext -layout` into a scratch folder for searching, and `pdftoppm` for viewing pages with Read. If `pdftotext` is missing, ask the user to approve installing poppler (for example `scoop install poppler`).
+2. API manuals and the HWP 5.0 format document: `scripts/setup-api-manuals.ps1 -Mode Check`. For any file not `Verified`, ask the user either for a folder holding copies (`-Mode Install -From <folder>`) or for approval to download from the official archive (names, source, and sizes in [api-sources.md](references/api-sources.md); `-Mode Install -Download`). Reading them needs poppler: `pdftotext -layout` into a scratch folder for searching, and `pdftoppm` for viewing pages with Read. If `pdftotext` is missing, ask the user to approve installing poppler (for example `scoop install poppler`).
 3. Probes: `scripts/hwp-probe.ps1 -All -OutputPath <scratch folder>` runs every `scripts/probes/*.ps1` and prints a summary (about a minute per probe; `-All -FailedOnly` reruns the failures). Update [verified-api.md](references/verified-api.md) for this build.
 
-Setup is done when the security check passes, all four manuals report `Verified`, `pdftotext` runs, and every ledger entry lists the current build.
+Setup is done when the security check passes, all five files from `setup-api-manuals.ps1` report `Verified`, `pdftotext` runs, and every ledger entry lists the current build.
 
 ## Workflow
 

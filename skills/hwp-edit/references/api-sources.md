@@ -45,7 +45,21 @@ Check a copy: `git hash-object --no-filters -- <file>` must equal the blob SHA a
 
 Terms: the page allows free personal non-commercial use and requires a Hancom license for commercial use. The manuals therefore stay outside this skill and its repository.
 
-Installed copies: `scripts/setup-api-manuals.ps1` keeps the four official files in `%LOCALAPPDATA%\Hancom\HwpAutomation\manuals\` and accepts a file only when its blob SHA matches; it pins the same SHAs as the table above, so update both together. It copies from a folder the user names (`-From`) or downloads from the archive (`-Download`) after the user approves. Search them through `pdftotext -layout` output kept in a scratch folder; section headings such as `57) FindReplace :` locate parameter sets.
+Installed copies: `scripts/setup-api-manuals.ps1` keeps the four official files, and the file format document below, in `%LOCALAPPDATA%\Hancom\HwpAutomation\manuals\` and accepts a file only when its blob SHA matches; it pins the same SHAs as the tables in this file, so update both together. It copies from a folder the user names (`-From`) or downloads from the official source (`-Download`) after the user approves. Search them through `pdftotext -layout` output kept in a scratch folder; section headings such as `57) FindReplace :` locate parameter sets.
+
+## File format
+
+Hancom's download center (https://www.hancom.com/support/downloadCenter/hwpOwpml, "HWP/OWPML 형식") publishes the `.hwp` format documents. It offers no OWPML (`.hwpx`) specification; that format is the national standard KS X 6101 (개방형 워드프로세서 마크업 언어(OWPML) 문서 구조).
+
+| File | Covers | Bytes | Git blob SHA-1 |
+| --- | --- | --- | --- |
+| `한글문서파일형식_5.0_revision1.3.pdf` | HWP 5.0 binary format, revision 1.3 (2018-11-08) | 830,986 | `00f6449b984ef5fd4131bad2ea1059e33a971567` |
+
+Download: `https://cdn.hancom.com/link/docs/<file>`. Checked 2026-12-18.
+
+What it says about versions: format 5.0 is written by 한글 products released from October 2000 on (한글 워디안, 2002, 2005, 2007, 2010, 2014, 2018 and later); 한글 3.0 to 97 wrote the older 3.x format. A 5.0 file is a Windows compound file whose `FileHeader` stream starts with `HWP Document File` followed by the version `0xMMnnPPrr` (for example 5.0.3.0); some records need a minimum version, such as tracked changes from 5.0.3.2. `.hwpx` is a separate format (XML in a ZIP, from 한글 2010) that holds the same document model: 5.0's `HWPTAG_PARA_LINE_SEG` record corresponds to OWPML's `hp:lineseg`.
+
+Terms (the document's own copyright page): anyone may read, copy, distribute, publish and use it; distribution is limited to unmodified originals or copies that include the latest version.
 
 ## UI help
 
