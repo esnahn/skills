@@ -17,6 +17,15 @@ param(
     # takes the user's foreground); 0 = quit it at the end of the run.
     [ValidateRange(0,86400)][int]$KeepHancomSeconds = 600
 )
+# The whole runner runs in this block's scope, not the script's: under "pwsh -File" the script scope is the
+# global scope, which the task script's module can read and write ($global:...). Kept unindented.
+& {
+# The parameters move into this scope too, so that a task script can neither read nor replace them.
+foreach ($name in $args[0]) {
+    Set-Variable -Name $name -Value (Get-Variable -Name $name -Scope 1 -ValueOnly)
+    Remove-Variable -Name $name -Scope 1
+}
+Remove-Variable name
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'hancom-session.ps1')
@@ -76,7 +85,7 @@ function Assert-Fields($Hwp, $Plan, [bool]$After) {
     }
 }
 function Assert-Task($Hwp) {
-    $result = @(Test-HwpEdit -Hwp $Hwp)
+    $result = @(& $task.Test -Hwp $Hwp)
     if ($result.Count -ne 1 -or $result[0] -isnot [bool] -or -not $result[0]) { throw 'Test-HwpEdit must return exactly one true Boolean after real assertions.' }
 }
 function Get-FieldSnapshot($Hwp) {
@@ -144,21 +153,17 @@ if ($Mode -eq 'Create') {
     if ($Mode -in @('Fill','Edit') -and [IO.Path]::GetExtension($output) -ine $extension) { throw "Edited output must keep the input extension ($extension); format conversion is not supported." }
 }
 if ($source) { $sourceHash = Get-SharedFileHash $source }
-# Task scripts are dot-sourced into this scope and variable names ignore case; freezing these makes a
-# colliding name (e.g. $script:Source in a task script) fail loudly instead of redirecting the run.
-foreach ($name in 'source','sourceHash','output','plan') { Set-Variable -Name $name -Option ReadOnly }
+$task = $null
 if ($Mode -in @('Edit','Create')) {
+    # In a module of its own (New-HwpTaskModule): nothing the task script defines reaches this scope.
     if (-not $TaskScript) { throw "$Mode requires TaskScript defining Invoke-HwpEdit and Test-HwpEdit." }
-    . (Resolve-Path -LiteralPath $TaskScript).Path
-    foreach ($command in @('Invoke-HwpEdit','Test-HwpEdit')) {
-        if (-not (Get-Command $command -CommandType Function -ErrorAction SilentlyContinue)) { throw "TaskScript must define $command." }
-    }
+    $task = New-HwpTaskModule (Resolve-Path -LiteralPath $TaskScript).Path
 }
 if ($Mode -eq 'Fill' -and $sourceHash -ine $plan.sourceSha256) { throw 'Plan source hash mismatch; inspect this document again.' }
 
-# The work for each mode. Edit and Fill keep what they record before the edit in $script:runner* variables
-# for their Verify, which runs after save and reopen.
-$work = $null; $verify = $null
+# The work for each mode. Edit and Fill keep what they record before the edit in $runnerState for their
+# Verify, which runs after save and reopen.
+$work = $null; $verify = $null; $runnerState = @{}
 switch ($Mode) {
     'Inspect' {
         $work = {
@@ -226,34 +231,34 @@ switch ($Mode) {
     'Fill' {
         $work = {
             param($Hwp)
-            $script:runnerGeometry = Get-Geometry (Read-HwpXmlDocument $Hwp)
-            $script:runnerFields = Get-FieldSnapshot $Hwp
+            $runnerState.Geometry = Get-Geometry (Read-HwpXmlDocument $Hwp)
+            $runnerState.Fields = Get-FieldSnapshot $Hwp
             Assert-Fields $Hwp $plan $false
             foreach ($entry in $plan.fields) { $Hwp.PutFieldText($entry.name,$entry.text) | Out-Null }
             Assert-Fields $Hwp $plan $true
-            Assert-ProtectedFields $Hwp $script:runnerFields $plan
+            Assert-ProtectedFields $Hwp $runnerState.Fields $plan
         }
         $verify = {
             param($Hwp)
             Assert-Fields $Hwp $plan $true
-            Assert-ProtectedFields $Hwp $script:runnerFields $plan
-            if ((Get-Geometry (Read-HwpXmlDocument $Hwp)) -cne $script:runnerGeometry) { throw 'Table nesting/geometry changed.' }
+            Assert-ProtectedFields $Hwp $runnerState.Fields $plan
+            if ((Get-Geometry (Read-HwpXmlDocument $Hwp)) -cne $runnerState.Geometry) { throw 'Table nesting/geometry changed.' }
         }
     }
     'Edit' {
         $work = {
             param($Hwp)
-            $script:runnerGeometry = Get-Geometry (Read-HwpXmlDocument $Hwp)
-            Invoke-HwpEdit -Hwp $Hwp | Out-Null; Assert-Task $Hwp
+            $runnerState.Geometry = Get-Geometry (Read-HwpXmlDocument $Hwp)
+            & $task.Edit -Hwp $Hwp | Out-Null; Assert-Task $Hwp
         }
         $verify = {
             param($Hwp)
             Assert-Task $Hwp
-            if (-not $AllowTableGeometryChange -and (Get-Geometry (Read-HwpXmlDocument $Hwp)) -cne $script:runnerGeometry) { throw 'Table nesting/geometry changed.' }
+            if (-not $AllowTableGeometryChange -and (Get-Geometry (Read-HwpXmlDocument $Hwp)) -cne $runnerState.Geometry) { throw 'Table nesting/geometry changed.' }
         }
     }
     'Create' {
-        $work = { param($Hwp) Invoke-HwpEdit -Hwp $Hwp | Out-Null; Assert-Task $Hwp }
+        $work = { param($Hwp) & $task.Edit -Hwp $Hwp | Out-Null; Assert-Task $Hwp }
         $verify = { param($Hwp) Assert-Task $Hwp }
     }
 }
@@ -276,3 +281,4 @@ if ($Mode -eq 'Inspect') {
     Write-JsonFile ([ordered]@{source=$source; sourceSha256=$sourceHash; hancomBuild=$run.Build; dpi=$Dpi; images=@($run.Value); visuallyReviewed=$false}) (Join-Path $output 'pages.json')
 }
 Write-Output "Completed $Mode (Hancom $($run.Build)): $output"
+} @($MyInvocation.MyCommand.Parameters.Keys | Where-Object { $_ -notin [Management.Automation.PSCmdlet]::CommonParameters })

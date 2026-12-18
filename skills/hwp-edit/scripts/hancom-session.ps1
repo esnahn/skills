@@ -2,7 +2,8 @@
 # Invoke-HwpRun is how runners use Hancom: it starts or reuses an owned Hancom, guards it with watchdogs
 # (hwp-watchdog.ps1), works on a private snapshot, and publishes only on success. The process functions
 # behind it are its own; the document helpers (text export, HWPML, selection, blocks) are for task scripts
-# and probes. Hancom windows the user already has open are recorded and never touched.
+# (loaded by New-HwpTaskModule) and probes. Hancom windows the user already has open are recorded and
+# never touched.
 Set-StrictMode -Version Latest
 
 if (-not ('HwpEdit.NativeWindow' -as [type])) {
@@ -343,6 +344,28 @@ function Select-HwpParagraphText($Hwp, [int]$Para, [string]$Expected, [int]$Star
     }
     $Hwp.HAction.Run('Cancel') | Out-Null
     throw "Paragraph $Para text did not match the expected text within $MaxExtra extra positions."
+}
+function New-HwpTaskModule([string]$Path) {
+    # Loads a task script into a module of its own, so that nothing it defines can replace the runner's
+    # functions or variables (a script dot-sourced into the runner could, and silently switch off its checks).
+    # Inside, the task script sees only the document helpers above, which still run in this file's scope.
+    # The module returns its Invoke-HwpEdit and Test-HwpEdit; both share the module's $script: variables.
+    $helpers = @(Get-Command -CommandType Function -Name 'Get-HwpTextExport', 'Get-HwpTextWidth',
+        'Measure-HwpParagraphLines', 'Export-HwpBlock', 'Import-HwpBlock', 'ConvertFrom-HwpTextReference',
+        'Read-HwpXmlDocument', 'Select-HwpParagraphText')
+    $module = New-Module -Name HwpTask -ArgumentList $Path, $helpers -ScriptBlock {
+        # Module scope does not inherit the runner's settings.
+        Set-StrictMode -Version Latest
+        $ErrorActionPreference = 'Stop'
+        foreach ($helper in $args[1]) { Set-Item -LiteralPath "function:$($helper.Name)" -Value $helper.ScriptBlock }
+        Remove-Variable helper
+        . $args[0]
+        Export-ModuleMember -Function @('Invoke-HwpEdit', 'Test-HwpEdit' | Where-Object { Test-Path -LiteralPath "function:$_" })
+    }
+    foreach ($name in 'Invoke-HwpEdit', 'Test-HwpEdit') {
+        if (-not $module.ExportedFunctions.ContainsKey($name)) { throw "TaskScript must define $name." }
+    }
+    return [pscustomobject]@{Edit=$module.ExportedFunctions['Invoke-HwpEdit']; Test=$module.ExportedFunctions['Test-HwpEdit']}
 }
 
 function Stop-OwnedHwp($Owner, [switch]$ClearDocument) {
