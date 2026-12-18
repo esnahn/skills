@@ -19,6 +19,18 @@ function Get-HwpLedgerNames([string]$LedgerPath) {
     return ,$names
 }
 
+function Get-HwpFunctionNames([string[]]$Paths) {
+    # Names of the functions the files define at any depth.
+    $names = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($file in $Paths) {
+        $parsed = [Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$null)
+        foreach ($definition in $parsed.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
+            [void]$names.Add($definition.Name)
+        }
+    }
+    return ,$names
+}
+
 function Test-HwpTaskScript([string]$Path) {
     $ledger = Join-Path $PSScriptRoot '..\references\verified-api.md'
     $known = Get-HwpLedgerNames $ledger
@@ -31,10 +43,20 @@ function Test-HwpTaskScript([string]$Path) {
     $ast = [Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$errors)
     foreach ($e in @($errors)) { $findings.Add("Syntax (line $($e.Extent.StartLineNumber)): $($e.Message)") }
 
+    # The task script runs in a module of its own (New-HwpTaskModule): of the skill's functions it has only
+    # those of hwp-document.ps1. Calling another (Write-JsonFile, Get-Geometry, ...) would fail once Hancom runs.
+    $available = Get-HwpFunctionNames @((Join-Path $PSScriptRoot 'hwp-document.ps1'))
+    $runnerOnly = Get-HwpFunctionNames @((Join-Path $PSScriptRoot 'hancom-session.ps1'), (Join-Path $PSScriptRoot 'hwp-edit.ps1'))
+    $own = Get-HwpFunctionNames @($Path)
     $renamed = @{ 'Read-HwpMarkup' = 'Read-HwpXmlDocument' }
     foreach ($command in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] }, $true)) {
         $name = $command.GetCommandName()
-        if ($name -and $renamed.ContainsKey($name)) { $findings.Add("Line $($command.Extent.StartLineNumber): $name was renamed; call $($renamed[$name]).") }
+        if (-not $name) { continue }
+        $line = $command.Extent.StartLineNumber
+        if ($renamed.ContainsKey($name)) { $findings.Add("Line ${line}: $name was renamed; call $($renamed[$name]).") }
+        elseif ($runnerOnly.Contains($name) -and -not $available.Contains($name) -and -not $own.Contains($name)) {
+            $findings.Add("Line ${line}: $name belongs to the runner; a task script has only `$Hwp and the functions of scripts/hwp-document.ps1.")
+        }
     }
 
     $unlisted = New-Object 'System.Collections.Generic.SortedSet[string]' ([StringComparer]::OrdinalIgnoreCase)

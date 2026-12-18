@@ -85,7 +85,7 @@ function Assert-Fields($Hwp, $Plan, [bool]$After) {
     }
 }
 function Assert-Task($Hwp) {
-    $result = @(& $task.Test -Hwp $Hwp)
+    $result = @(& $task['Test-HwpEdit'] -Hwp $Hwp)
     if ($result.Count -ne 1 -or $result[0] -isnot [bool] -or -not $result[0]) { throw 'Test-HwpEdit must return exactly one true Boolean after real assertions.' }
 }
 function Get-FieldSnapshot($Hwp) {
@@ -249,7 +249,7 @@ switch ($Mode) {
         $work = {
             param($Hwp)
             $runnerState.Geometry = Get-Geometry (Read-HwpXmlDocument $Hwp)
-            & $task.Edit -Hwp $Hwp | Out-Null; Assert-Task $Hwp
+            & $task['Invoke-HwpEdit'] -Hwp $Hwp | Out-Null; Assert-Task $Hwp
         }
         $verify = {
             param($Hwp)
@@ -258,7 +258,7 @@ switch ($Mode) {
         }
     }
     'Create' {
-        $work = { param($Hwp) & $task.Edit -Hwp $Hwp | Out-Null; Assert-Task $Hwp }
+        $work = { param($Hwp) & $task['Invoke-HwpEdit'] -Hwp $Hwp | Out-Null; Assert-Task $Hwp }
         $verify = { param($Hwp) Assert-Task $Hwp }
     }
 }

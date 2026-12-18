@@ -52,8 +52,9 @@ if ($InputPath) {
     Get-HwpDocumentFormat $source | Out-Null
     $sourceHash = Get-SharedFileHash $source
 }
-. $probePath
-if (-not (Get-Command Invoke-HwpProbe -CommandType Function -ErrorAction SilentlyContinue)) { throw 'ProbeScript must define Invoke-HwpProbe.' }
+# In a module of its own, like a task script: the probe sees $Hwp and hwp-document.ps1, which are what
+# task scripts use, so a probe exercises the same helpers they do.
+$probe = New-HwpTaskModule $probePath -Export 'Invoke-HwpProbe'
 
 $record = [ordered]@{
     probe = $probePath; date = (Get-Date).ToString('yyyy-MM-dd'); hancomBuild = $null; hancomExecutable = $null
@@ -61,7 +62,7 @@ $record = [ordered]@{
 }
 $probeWork = {
     param($Hwp)
-    $observed = @(Invoke-HwpProbe -Hwp $Hwp)
+    $observed = @(& $probe['Invoke-HwpProbe'] -Hwp $Hwp)
     if ($observed.Count -ne 1 -or $observed[0] -isnot [Collections.IDictionary]) {
         throw 'Invoke-HwpProbe must return exactly one dictionary of observations; pipe incidental COM output to Out-Null.'
     }
