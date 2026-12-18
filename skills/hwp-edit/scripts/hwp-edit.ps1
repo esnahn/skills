@@ -29,6 +29,7 @@ Remove-Variable name
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'hancom-session.ps1')
+. (Join-Path $PSScriptRoot 'hwp-reading.ps1')
 . (Join-Path $PSScriptRoot 'task-lint.ps1')
 
 function Read-Plan([string]$Path) {
@@ -50,27 +51,6 @@ function Read-Plan([string]$Path) {
     return $plan
 }
 function Normalize-Text([string]$Text) { return $Text.Replace("`r`n", "`n").Replace("`r", "`n") }
-function Get-NodePath($Node) {
-    $parts = New-Object 'System.Collections.Generic.List[string]'
-    while ($Node -is [Xml.XmlElement]) {
-        $index = 1; $previous = $Node.PreviousSibling
-        while ($null -ne $previous) { if ($previous.Name -eq $Node.Name) { $index++ }; $previous = $previous.PreviousSibling }
-        $parts.Insert(0, ('{0}[{1}]' -f $Node.Name,$index)); $Node = $Node.ParentNode
-    }
-    return '/' + ($parts -join '/')
-}
-function Get-Geometry($Xml) {
-    $items = foreach ($node in $Xml.SelectNodes('//TABLE | //ROW | //CELL')) {
-        $attributes = [ordered]@{}
-        foreach ($attr in @($node.Attributes) | Sort-Object Name) {
-            if ($attr.Name -in @('RowCount','ColCount','RowAddr','ColAddr','RowSpan','ColSpan','Width')) { $attributes[$attr.Name] = $attr.Value }
-        }
-        $cellSize = $node.SelectSingleNode('./CELLSIZE')
-        if ($null -ne $cellSize -and $cellSize.HasAttribute('Width')) { $attributes['CellWidth'] = $cellSize.GetAttribute('Width') }
-        [ordered]@{path=(Get-NodePath $node); tag=$node.Name; attributes=$attributes}
-    }
-    return ConvertTo-Json -InputObject @($items) -Depth 10 -Compress
-}
 function Get-FieldValue($Hwp, [string]$Name) {
     # GetFieldText terminates fields with U+0002 on some versions.
     $value = [string]$Hwp.GetFieldText($Name)
@@ -134,7 +114,7 @@ $output = [IO.Path]::GetFullPath($OutputPath)
 if (Test-Path -LiteralPath $output) {
     if (-not $Overwrite) { throw 'Output already exists; choose a new path or pass -Overwrite (Inspect, Render).' }
     if (-not [IO.Directory]::Exists($output)) { throw 'Output exists and is not a folder.' }
-    foreach ($stale in @(Get-ChildItem -LiteralPath $output -File | Where-Object { $_.Name -match '^(page-\d{4}\.(png|bmp)|pages\.json|document\.(xml|txt)|inspection\.json)$' })) {
+    foreach ($stale in @(Get-ChildItem -LiteralPath $output -File | Where-Object { $_.Name -match '^(page-\d{4}\.(png|bmp)|pages\.json|document\.(xml|txt)|inspection\.json|\.layout-[0-9a-f]{32}\.hwpx)$' })) {
         Remove-Item -LiteralPath $stale.FullName
     }
 }
@@ -164,6 +144,8 @@ if ($Mode -eq 'Fill' -and $sourceHash -ine $plan.sourceSha256) { throw 'Plan sou
 # The work for each mode. Edit and Fill keep what they record before the edit in $runnerState for their
 # Verify, which runs after save and reopen.
 $work = $null; $verify = $null; $runnerState = @{}
+# Inspect's HWPX copy for laid-out lines (Save-HwpxLayoutCopy), deleted after the run.
+$layoutCopy = Join-Path $output ('.layout-' + [guid]::NewGuid().ToString('N') + '.hwpx')
 switch ($Mode) {
     'Inspect' {
         $work = {
@@ -173,35 +155,33 @@ switch ($Mode) {
             $fields = foreach ($name in ([string]$Hwp.GetFieldList(1,0)).Split([char]2)) {
                 if ($name) { [ordered]@{name=$name; text=(Get-FieldValue $Hwp $name)} }
             }
-            $textColors = @{}
-            foreach ($shape in $xml.SelectNodes('//CHARSHAPELIST/CHARSHAPE')) { $textColors[$shape.GetAttribute('Id')] = $shape.GetAttribute('TextColor') }
-            $tables = foreach ($table in $xml.SelectNodes('//TABLE')) {
-                $cells = foreach ($cell in $table.SelectNodes('./ROW/CELL')) {
-                    $attrs = [ordered]@{}; foreach ($attr in $cell.Attributes) { $attrs[$attr.Name] = $attr.Value }
-                    $paragraphs = foreach ($p in $cell.SelectNodes('./PARALIST/P')) {
-                        -join @($p.SelectNodes('./TEXT/CHAR') | ForEach-Object { $_.InnerText })
-                    }
-                    # Text runs with their CHARSHAPE TextColor (0x00BBGGRR; blue = 16711680, red = 255), for forms
-                    # whose meaning is carried by colour, e.g. added vs tentative entries in a schedule table.
-                    $runs = foreach ($run in $cell.SelectNodes('./PARALIST/P/TEXT')) {
-                        $runText = -join @($run.SelectNodes('./CHAR') | ForEach-Object { $_.InnerText })
-                        if ($runText) { [ordered]@{text=$runText; textColor=[long]$textColors[$run.GetAttribute('CharShape')]} }
-                    }
-                    [ordered]@{path=(Get-NodePath $cell); attributes=$attrs; paragraphs=@($paragraphs); runs=@($runs); nestedTables=$cell.SelectNodes('.//TABLE').Count}
-                }
-                [ordered]@{path=(Get-NodePath $table); cells=@($cells)}
+            $tables = Get-HwpTableInventory $xml
+            # Laid-out lines of each body paragraph with text: a lastLineRatio of 0.3 or less marks a short last line.
+            # Read from a HWPX copy Hancom saves now (hwp-reading.ps1); a paragraph holding an element whose
+            # positions are unverified, or every paragraph if the copy disagrees with the HWPML, is measured with
+            # the caret instead (Measure-HwpParagraphLines), as 'source' says. Paragraphs in table cells are not measured.
+            $bodyText = Get-HwpBodyParagraphText $xml
+            Save-HwpxLayoutCopy $Hwp $layoutCopy
+            $layout = Read-HwpxParagraphLines $layoutCopy
+            $agrees = ($layout.Count -eq $bodyText.Count)
+            for ($i = 0; $agrees -and $i -lt $layout.Count; $i++) { $agrees = ($layout[$i].text -ceq $bodyText[$i]) }
+            if (-not $agrees) {
+                [Console]::Error.WriteLine("Warning: the HWPX copy's body paragraphs ($($layout.Count)) differ from the HWPML's ($($bodyText.Count)); measuring every paragraph with the caret.")
             }
-            # Laid-out lines of each body paragraph with text (Measure-HwpParagraphLines): a lastLineRatio of 0.3
-            # or less marks a short last line. Paragraphs in table cells are not measured here.
-            $Hwp.HAction.Run('MoveDocEnd') | Out-Null
-            $bodyIndex = 0
-            $lineReport = foreach ($p in $xml.SelectNodes('/HWPML/BODY/SECTION/P')) {
-                $para = $bodyIndex; $bodyIndex++
-                $paraText = -join @($p.SelectNodes('./TEXT/CHAR') | ForEach-Object { $_.InnerText })
+            $caretReady = $false
+            $lineReport = for ($para = 0; $para -lt $bodyText.Count; $para++) {
+                $paraText = $bodyText[$para]
                 if (-not $paraText.Trim()) { continue }
-                $measure = Measure-HwpParagraphLines $Hwp $para
-                [ordered]@{para=$para; start=$paraText.Substring(0, [Math]::Min(30, $paraText.Length)); lineCount=$measure.lineCount;
-                    lastLineRatio=$measure.lastLineRatio; lastLine=$(if ($measure.lineCount) { $measure.lines[$measure.lineCount - 1].text } else { '' })}
+                if ($agrees -and $null -ne $layout[$para].lines) {
+                    $summary = Get-HwpLineSummary $layout[$para].lines; $lineSource = 'hwpx'
+                } else {
+                    # Long documents lay out later pages lazily until the caret has visited the end.
+                    if (-not $caretReady) { $Hwp.HAction.Run('MoveDocEnd') | Out-Null; $caretReady = $true }
+                    $measure = Measure-HwpParagraphLines $Hwp $para
+                    $summary = Get-HwpLineSummary @($measure.lines | ForEach-Object { $_.text }); $lineSource = 'caret'
+                }
+                [ordered]@{para=$para; start=$paraText.Substring(0, [Math]::Min(30, $paraText.Length)); lineCount=$summary.lineCount;
+                    lastLineRatio=$summary.lastLineRatio; lastLine=$summary.lastLine; source=$lineSource}
             }
             # A pscustomobject, so the XmlDocument inside is not enumerated on output.
             [pscustomobject]@{ Xml = $xml; Text = $text; Pages = [int]$Hwp.PageCount; Fields = @($fields); Tables = @($tables); Lines = @($lineReport) }
@@ -266,7 +246,9 @@ switch ($Mode) {
 $runArguments = @{ Work = $work; SourcePath = $source; ExpectedSourceHash = $sourceHash; TimeoutSeconds = $TimeoutSeconds; KeepHancomSeconds = $KeepHancomSeconds }
 if ($null -ne $verify) { $runArguments.Verify = $verify; $runArguments.PublishPath = $output }
 else { $runArguments.WorkFolder = [IO.Directory]::CreateDirectory($output).FullName }
-$run = Invoke-HwpRun @runArguments
+# Hancom holds the HWPX copy until the run ends (it then clears or quits), so it is deleted only here.
+try { $run = Invoke-HwpRun @runArguments }
+finally { if ([IO.File]::Exists($layoutCopy)) { Remove-Item -LiteralPath $layoutCopy } }
 if (-not $run.Ok) {
     # Where the first error arose (a task script line, say); the failure itself says what happened to the run.
     if ($run.Detail) { [Console]::Error.WriteLine($run.Detail) }

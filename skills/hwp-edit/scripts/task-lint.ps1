@@ -46,7 +46,7 @@ function Test-HwpTaskScript([string]$Path) {
     # The task script runs in a module of its own (New-HwpTaskModule): of the skill's functions it has only
     # those of hwp-document.ps1. Calling another (Write-JsonFile, Get-Geometry, ...) would fail once Hancom runs.
     $available = Get-HwpFunctionNames @((Join-Path $PSScriptRoot 'hwp-document.ps1'))
-    $runnerOnly = Get-HwpFunctionNames @((Join-Path $PSScriptRoot 'hancom-session.ps1'), (Join-Path $PSScriptRoot 'hwp-edit.ps1'))
+    $runnerOnly = Get-HwpFunctionNames @((Join-Path $PSScriptRoot 'hancom-session.ps1'), (Join-Path $PSScriptRoot 'hwp-reading.ps1'), (Join-Path $PSScriptRoot 'hwp-edit.ps1'))
     $own = Get-HwpFunctionNames @($Path)
     $renamed = @{ 'Read-HwpMarkup' = 'Read-HwpXmlDocument' }
     foreach ($command in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] }, $true)) {

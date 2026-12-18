@@ -15,6 +15,7 @@ Find a COM name here, then read its `###` entry under Entries. A name that is no
 | `CharShape`, `HCharShape` | CharShape |
 | `Export-HwpBlock`, `Import-HwpBlock`, `SetTextFile`, `SetPos` | Moving blocks without the clipboard |
 | `Measure-HwpParagraphLines`, `Get-HwpTextWidth`, `GetPosBySet`, `MoveLineBegin`, `MoveLineDown`, `MoveLineEnd` | Measuring laid-out lines |
+| `SaveAs('HWPX')`, `BreakSection`, `Read-HwpxParagraphLines` | Laid-out lines from a saved HWPX |
 | `CreatePageImage` | CreatePageImage |
 | `CreateAction`, `CreateItemArray`, `HTableCreation`, `MoveDocEnd`, `TableCreate`, `TableLowerCell` | TableCreate |
 | `GetFieldList`, `SetCurFieldName` | SetCurFieldName |
@@ -195,6 +196,15 @@ Re-verifying on a new build (machine setup step 3): `hwp-probe.ps1 -All -OutputP
 - Probe: `scripts/probes/paragraph-lines.ps1`
 - Manual: not checked (the manuals were not installed); `MoveLineBegin`/`MoveLineEnd`/`MoveLineDown` and `GetPosBySet` behaved as their names say.
 - UI: Home/End (줄 처음/끝), ↓ (아래 줄).
+
+### Laid-out lines from a saved HWPX (Read-HwpxParagraphLines)
+
+- Call (runner only; a task script cannot save): `Save-HwpxLayoutCopy $Hwp <path>` (`$Hwp.SaveAs(<path>, 'HWPX', '')` with prompts answered, `hwp-reading.ps1`), then `Read-HwpxParagraphLines <path>`. `-Mode Inspect` does this for `paragraphLines`.
+- Observed: each body paragraph's `hp:linesegarray` has one `hp:lineseg` per laid-out line, and its `textpos` is the line's start in COM positions: a character 1, `hp:tab` 8, `hp:lineBreak` 1, and 8 for `hp:secPr`, each child of `hp:ctrl` (`hp:colPr`, `hp:fieldBegin`, `hp:fieldEnd`, `hp:bookmark`) and `hp:tbl`. The first line's `textpos` is 0 even where COM starts it after a section's 16 positions of controls. `section0.xml`, `section1.xml`, … number paragraphs from 0 each, while COM (`SetPos`, `GetPosBySet`) and HWPML number them on across sections, so the sections are read in order. Hancom stores no page count in the file; `PageCount` was right without moving the caret (22 pages, at open and after `SaveAs`). After `SaveAs` the open document is the saved file, which Hancom holds: it can be read (shared) but not deleted until Hancom opens or clears another document. No prompt was raised, tracked changes included. On a paragraph holding a bookmark, `Measure-HwpParagraphLines` found the right line starts but empty line text; the HWPX gives the text.
+- Use: `paragraphLines` without walking the caret (80 paragraphs: 9.2 s with the caret, about 0.3 s to save and read). A paragraph holding an element not listed above (a picture, an equation, a footnote, a tracked-change mark) is measured with the caret.
+- verified: 12.0.0.4645, 2026-12-18 (fixtures: line starts and text of every body paragraph matched the caret on a two-section document with a tab, a line break, a field, a bookmark and a table; and on an 80-paragraph text document)
+- Probe: `tests/hwp-edit/make-fixtures.ps1`, checked by `tests/hwp-edit/run-tests.ps1` (no Hancom needed)
+- Manual: `GetTextFile` takes only `HWP`, `HWPML2X`, `HTML`, `UNICODE` and `TEXT` (HwpAutomation_2504, pp. 24–25), so HWPX has to be saved to a file. The HWP 5.0 format document describes the same line records (`HWPTAG_PARA_LINE_SEG`).
 
 ### Moving blocks without the clipboard (Export-HwpBlock, Import-HwpBlock)
 

@@ -25,6 +25,14 @@ Or copy a folder under `skills/` into your agent's skills directory (for example
 - **calendar-from-text:** a calendar tool or connector in the agent's session. Without one, the skill reports the extracted event for you to add by hand.
 - **claude-browser-private-network:** Windows and the Claude desktop app. User-invoked only (`/claude-browser-private-network`).
 
+## Tests
+
+`tests/` holds tests that need no Hancom; they are not part of the skills.
+
+```powershell
+pwsh -NoProfile -File tests/hwp-edit/run-tests.ps1   # hwp-edit document reading, on saved fixtures
+```
+
 ## License
 
 [MIT](LICENSE)
