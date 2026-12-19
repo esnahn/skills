@@ -20,6 +20,7 @@ Find a COM name here, then read its `###` entry under Entries. A name that is no
 | `CreateAction`, `CreateItemArray`, `HTableCreation`, `MoveDocEnd`, `TableCreate`, `TableLowerCell` | TableCreate |
 | `GetFieldList`, `SetCurFieldName` | SetCurFieldName |
 | `InsertPicture` | InsertPicture |
+| `HeadCtrl`, `Next`, `CtrlID`, `GetAnchorPos`, `DeleteCtrl` | Replacing a picture in place |
 | `IsTrackChange`, `TrackChangeApplyAll` | IsTrackChange, TrackChangeApplyAll |
 | `MoveToField`, `PutFieldText` | PutFieldText and MoveToField |
 | `PageHiding`, `PageNumPos`, `HPageHiding`, `HPageNumPos` | PageNumPos, PageHiding |
@@ -223,6 +224,15 @@ Re-verifying on a new build (machine setup step 3): `hwp-probe.ps1 -All -OutputP
 - Probe: `scripts/probes/picture.ps1`
 - Manual: `HwpAutomation_2504` InsertPicture; `ParameterSetTable_2504` § 105 ShapeObject.
 - UI: 그림 [입력-그림] (Ctrl+N,I), then the size in the picture's properties.
+
+### Replacing a picture in place
+
+- Call: walk the controls from `$ctrl = $Hwp.HeadCtrl` with `$ctrl = $ctrl.Next` until `$null`, keeping those whose `[string]$ctrl.CtrlID` is `gso`; for each, `$anchor = $ctrl.GetAnchorPos(0)` (`Item('List')`, `Item('Para')`, `Item('Pos')`) and `$props = $ctrl.Properties`. Replace them last first: `$Hwp.DeleteCtrl($ctrl)`, `$Hwp.SetPos(list, para, pos)`, `$new = $Hwp.InsertPicture(...)` (InsertPicture), then copy the placement items one by one onto `$new.Properties` with `SetItem(item, $props.Item(item))` and assign it back. Items: `TreatAsChar`, `AffectsLine`, `VertRelTo`, `VertAlign`, `VertOffset`, `HorzRelTo`, `HorzAlign`, `HorzOffset`, `FlowWithText`, `AllowOverlap`, `WidthRelTo`, `Width`, `HeightRelTo`, `Height`, `ProtectSize`, `TextWrap`, `TextFlow`, `OutsideMargin<Side>`.
+- Observed: the walk reaches pictures inside table cells too; a picture in a cell is anchored in the cell's list (`List` above 0). `DeleteCtrl` and `SetPos` returned `True`, and the new picture took the old one's anchor, size and placement, a floating one (`TreatAsChar` 0, offsets from paragraph and column) included. Assigning the old `Properties` set whole (`$new.Properties = $props`) brings the old image back as well as its placement, so copy the items instead. A deleted picture's `BinItem` number is reused by the next inserted one, so compare image data, not `BinItem`, to tell old from new. Pictures are distinguished by `Width`x`Height` when no two share a size. On a five-page press release (HWPX, nine pictures: logos, one floating, three full-width images) every picture was replaced with nothing else moving.
+- verified: 12.0.0.4645, 2026-12-19
+- Probe: `scripts/probes/picture-replace.ps1`
+- Manual: `HwpAutomation_2504` HeadCtrl, Ctrl (Next, CtrlID, Properties, GetAnchorPos), DeleteCtrl, SetPos; `ParameterSetTable_2504` § 105 ShapeObject.
+- UI: 그림 바꾸기 ([그림] 탭 > 바꾸기/저장 > 그림 바꾸기, keeping the picture's size; also in [문서 정보] > 그림 정보).
 
 ### IsTrackChange, TrackChangeApplyAll (tracked changes)
 
