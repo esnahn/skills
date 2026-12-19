@@ -4,12 +4,6 @@
 function Invoke-HwpProbe {
     param($Hwp)
     $languages = 'Hangul','Latin','Hanja','Japanese','Other','Symbol','User'
-    function Add-ProbeText([string]$Text) {
-        $insert = $Hwp.HParameterSet.HInsertText
-        $Hwp.HAction.GetDefault('InsertText', $insert.HSet) | Out-Null
-        $insert.Text = $Text
-        $Hwp.HAction.Execute('InsertText', $insert.HSet) | Out-Null
-    }
     function Set-ProbeShape([hashtable]$Items) {
         $set = $Hwp.HParameterSet.HCharShape
         $Hwp.HAction.GetDefault('CharShape', $set.HSet) | Out-Null
@@ -33,7 +27,7 @@ function Invoke-HwpProbe {
     }
 
     # Paragraph 0 of a blank document starts with the section and column definition controls.
-    Add-ProbeText 'ABCDEFGHIJ'
+    Add-HwpText $Hwp 'ABCDEFGHIJ'
     $blockAt2 = Select-ProbeRange 0 2 5
     $blockAt18 = Select-ProbeRange 0 18 21
     $boldReturned = Set-ProbeShape @{ Bold = 1 }
@@ -53,30 +47,30 @@ function Invoke-HwpProbe {
     $Hwp.HAction.Run('BreakPara') | Out-Null
     $reset = @{ Bold = 0; SuperScript = 0 }; foreach ($language in $languages) { $reset["Spacing$language"] = 0 }
     Set-ProbeShape $reset | Out-Null
-    Add-ProbeText 'xy'
+    Add-HwpText $Hwp 'xy'
     Set-ProbeShape @{ Bold = 1 } | Out-Null
-    Add-ProbeText 'BOLD'
+    Add-HwpText $Hwp 'BOLD'
     Set-ProbeShape @{ Bold = 0 } | Out-Null
-    Add-ProbeText 'tail'
+    Add-HwpText $Hwp 'tail'
     $beforeDelete = Get-ProbeRuns 1
     $blockIn1 = Select-ProbeRange 1 3 10
     $Hwp.HAction.Run('Delete') | Out-Null
-    Add-ProbeText 'new'
+    Add-HwpText $Hwp 'new'
     $afterTypingAfterBold = Get-ProbeRuns 1
     $null = Select-ProbeRange 1 2 6
     $Hwp.HAction.Run('Delete') | Out-Null
-    Add-ProbeText 'more'
+    Add-HwpText $Hwp 'more'
     $afterTypingAfterNormal = Get-ProbeRuns 1
 
     # Paragraph 2: inline elements (fixed-width space, line break) each take one position.
     $Hwp.HAction.Run('Cancel') | Out-Null
     $Hwp.HAction.Run('MoveDocEnd') | Out-Null
     $Hwp.HAction.Run('BreakPara') | Out-Null
-    Add-ProbeText 'a'
+    Add-HwpText $Hwp 'a'
     $Hwp.HAction.Run('InsertFixedWidthSpace') | Out-Null
-    Add-ProbeText 'bc'
+    Add-HwpText $Hwp 'bc'
     $Hwp.HAction.Run('BreakLine') | Out-Null
-    Add-ProbeText 'de'
+    Add-HwpText $Hwp 'de'
     $blockAfterSpace = Select-ProbeRange 2 2 4
     $blockAfterBreak = Select-ProbeRange 2 5 7
 
@@ -85,7 +79,7 @@ function Invoke-HwpProbe {
     $Hwp.HAction.Run('MoveDocEnd') | Out-Null
     $Hwp.HAction.Run('BreakPara') | Out-Null
     $marks = -join [char[]](0x201C, 0x78, 0x201D, 0x2018, 0x79, 0x2019, 0x300C, 0x7A, 0x300D)
-    Add-ProbeText $marks
+    Add-HwpText $Hwp $marks
     $marksSurvive = ((Select-ProbeRange 3 0 9).TrimEnd("`r", "`n") -ceq $marks)
     $Hwp.HAction.Run('Cancel') | Out-Null
 

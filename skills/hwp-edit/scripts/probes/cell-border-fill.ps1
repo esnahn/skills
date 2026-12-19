@@ -2,11 +2,7 @@
 # Ledger: references/verified-api.md (CellBorderFill).
 function Invoke-HwpProbe {
     param($Hwp)
-    $table = $Hwp.HParameterSet.HTableCreation
-    $Hwp.HAction.GetDefault('TableCreate', $table.HSet) | Out-Null
-    $table.Rows = 1; $table.Cols = 1
-    $table.TableProperties.TreatAsChar = 1
-    $Hwp.HAction.Execute('TableCreate', $table.HSet) | Out-Null
+    New-HwpTable $Hwp 1 1
 
     $set = $Hwp.HParameterSet.HCellBorderFill
     $Hwp.HAction.GetDefault('CellBorderFill', $set.HSet) | Out-Null

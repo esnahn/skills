@@ -2,21 +2,15 @@
 # Ledger: references/verified-api.md (Text input and breaks).
 function Invoke-HwpProbe {
     param($Hwp)
-    function Add-ProbeText([string]$Text) {
-        $set = $Hwp.HParameterSet.HInsertText
-        $Hwp.HAction.GetDefault('InsertText', $set.HSet) | Out-Null
-        $set.Text = $Text
-        $Hwp.HAction.Execute('InsertText', $set.HSet) | Out-Null
-    }
-    Add-ProbeText 'first'
+    Add-HwpText $Hwp 'first'
     $line = $Hwp.HAction.Run('BreakLine')
-    Add-ProbeText 'second'
+    Add-HwpText $Hwp 'second'
     $para = $Hwp.HAction.Run('BreakPara')
-    Add-ProbeText 'third'
+    Add-HwpText $Hwp 'third'
     $fixed = $Hwp.HAction.Run('InsertFixedWidthSpace')
     $nonBreaking = $Hwp.HAction.Run('InsertNonBreakingSpace')
     $page = $Hwp.HAction.Run('BreakPage')
-    Add-ProbeText 'fourth'
+    Add-HwpText $Hwp 'fourth'
 
     $paragraphs = @((Read-HwpXmlDocument $Hwp).SelectNodes('//BODY/SECTION/P'))
     $plain = Get-HwpTextExport $Hwp 'TEXT' ''

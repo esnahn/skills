@@ -2,12 +2,6 @@
 # moving between cells and leaving the table. Ledger: references/verified-api.md (TableCreate).
 function Invoke-HwpProbe {
     param($Hwp)
-    function Add-ProbeText([string]$Text) {
-        $set = $Hwp.HParameterSet.HInsertText
-        $Hwp.HAction.GetDefault('InsertText', $set.HSet) | Out-Null
-        $set.Text = $Text
-        $Hwp.HAction.Execute('InsertText', $set.HSet) | Out-Null
-    }
     # Arrays need the action-object route: the HParameterSet.HTableCreation wrapper cannot create them from PowerShell.
     $action = $Hwp.CreateAction('TableCreate')
     $set = $action.CreateSet()
@@ -29,13 +23,13 @@ function Invoke-HwpProbe {
     }
     $created = $action.Execute($set)
 
-    Add-ProbeText 'cell one'
+    Add-HwpText $Hwp 'cell one'
     $lower = $Hwp.HAction.Run('TableLowerCell')
-    Add-ProbeText 'cell two'
+    Add-HwpText $Hwp 'cell two'
     $end = $Hwp.HAction.Run('MoveDocEnd')
-    Add-ProbeText 'after table'
+    Add-HwpText $Hwp 'after table'
     $Hwp.HAction.Run('BreakPara') | Out-Null
-    Add-ProbeText 'next paragraph'
+    Add-HwpText $Hwp 'next paragraph'
 
     $xml = Read-HwpXmlDocument $Hwp
     $node = $xml.SelectSingleNode('//TABLE')

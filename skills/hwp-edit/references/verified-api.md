@@ -8,35 +8,35 @@ Find a COM name here, then read its `###` entry under Entries. A name that is no
 
 | COM name | Entry |
 |---|---|
-| `AllReplace`, `HFindReplace`, `MovePos` | AllReplace |
-| `BreakLine`, `BreakPage`, `BreakPara`, `InsertFixedWidthSpace`, `InsertNonBreakingSpace`, `InsertText`, `HInsertText`, `PageCount` | Text input and breaks |
-| `Cancel`, `Delete`, `GetTextFile('TEXT','saveblock')`, `MoveDocBegin`, `MoveLeft`, `MoveListBegin`, `MoveSelDocEnd`, `MoveSelListEnd`, `SelectText` | Selecting and deleting ranges |
+| `AllReplace`, `HFindReplace`, `MovePos`, `Invoke-HwpReplaceAll`, `Get-HwpTextCount` | AllReplace |
+| `BreakLine`, `BreakPage`, `BreakPara`, `InsertFixedWidthSpace`, `InsertNonBreakingSpace`, `InsertText`, `HInsertText`, `PageCount`, `Add-HwpText`, `Get-HwpDocumentText` | Text input and breaks |
+| `Cancel`, `Delete`, `GetTextFile('TEXT','saveblock')`, `MoveDocBegin`, `MoveLeft`, `MoveListBegin`, `MoveSelDocEnd`, `MoveSelListEnd`, `SelectText`, `Set-HwpListText` | Selecting and deleting ranges |
 | `CellBorderFill`, `HCellBorderFill` | CellBorderFill |
 | `CharShape`, `HCharShape` | CharShape |
 | `Export-HwpBlock`, `Import-HwpBlock`, `SetTextFile`, `SetPos` | Moving blocks without the clipboard |
-| `Measure-HwpParagraphLines`, `Get-HwpTextWidth`, `GetPosBySet`, `MoveLineBegin`, `MoveLineDown`, `MoveLineEnd` | Measuring laid-out lines |
+| `Measure-HwpParagraphLines`, `Get-HwpTextWidth`, `Get-HwpLineSummary`, `GetPosBySet`, `MoveLineBegin`, `MoveLineDown`, `MoveLineEnd` | Measuring laid-out lines |
 | `SaveAs('HWPX')`, `BreakSection`, `Read-HwpxParagraphLines` | Laid-out lines from a saved HWPX |
 | `CreatePageImage` | CreatePageImage |
-| `CreateAction`, `CreateItemArray`, `HTableCreation`, `MoveDocEnd`, `TableCreate`, `TableLowerCell` | TableCreate |
+| `CreateAction`, `CreateItemArray`, `HTableCreation`, `MoveDocEnd`, `TableCreate`, `TableLowerCell`, `New-HwpTable` | TableCreate |
 | `GetFieldList`, `SetCurFieldName` | SetCurFieldName |
 | `InsertPicture` | InsertPicture |
-| `HeadCtrl`, `Next`, `CtrlID`, `GetAnchorPos`, `DeleteCtrl` | Replacing a picture in place |
+| `HeadCtrl`, `Next`, `CtrlID`, `GetAnchorPos`, `DeleteCtrl`, `Get-HwpDrawingObjects`, `Set-HwpPicture` | Replacing a picture in place |
 | `IsTrackChange`, `TrackChangeApplyAll` | IsTrackChange, TrackChangeApplyAll |
-| `MoveToField`, `PutFieldText` | PutFieldText and MoveToField |
+| `MoveToField`, `PutFieldText`, `GetFieldText`, `Enter-HwpCellFromField` | PutFieldText and MoveToField |
 | `PageHiding`, `PageNumPos`, `HPageHiding`, `HPageNumPos` | PageNumPos, PageHiding |
 | `PageSetup`, `HSecDef` | PageSetup |
 | `ParagraphShape`, `HParaShape`, `PutBullet` | ParagraphShape |
 | `TableCellBlock`, `TableCellBlockExtend`, `TableColBegin`, `TableColPageUp`, `TableLeftCell`, `TableMergeCell`, `TableRightCell`, `TableUpperCell` | Cell navigation and merging |
 | `TableDeleteRow` | TableDeleteRow |
 | `TablePropertyDialog`, `HShapeObject`, `ShapeTableCell` | TablePropertyDialog |
-| `HSet.SetItem`, `HAction.GetDefault`, `HAction.Execute`, `Read-HwpXmlDocument`, `Select-HwpParagraphText`, `ConvertFrom-HwpTextReference` | Calling from PowerShell |
+| `HSet.SetItem`, `HAction.GetDefault`, `HAction.Execute`, `Read-HwpXmlDocument`, `Select-HwpParagraphText`, `ConvertFrom-HwpTextReference`, `Get-HwpTextExport` | Calling from PowerShell |
 
 ## Recording a feature
 
 When an edit relies on an action, parameter set, or COM member with no entry here for the current build:
 
 1. Look it up in the installed manuals (machine setup, [api-sources.md](api-sources.md)): action in `ActionTable_2504`, items in `ParameterSetTable_2504`, member in `HwpAutomation_2504` or the installed type library.
-2. Write `scripts/probes/<feature>.ps1` defining `Invoke-HwpProbe -Hwp`, which builds what it needs (text, a table) with generic sample content on the blank document the probe runner provides, exercises the feature, and returns one ordered dictionary of observations. Keep it small and ASCII where possible, so it reruns on any machine, and save it, like every script in the skill, as UTF-8 with BOM (Windows PowerShell 5.1 misreads Korean without one). Follow the shape of the existing probes: helpers as named functions with typed parameters (`function Add-ProbeText([string]$Text)`), every COM call whose result is not used piped to `Out-Null`, and COM return values cast with `[bool]` before they go into the dictionary. A probe that called a scriptblock instead (`& $insert 'x'`) failed with "Unable to cast Int32 to String"; the cause was not pinned down. Put the expected observations, the ones this entry records, in a `checks` dictionary of Booleans inside the result: the runner fails the probe and lists `failedChecks` when any is false, so `ok: true` means the recorded behaviour still holds, not just that nothing threw. Read text with `Get-HwpTextExport`, never `GetTextFile` directly (native-edit.md).
+2. Write `scripts/probes/<feature>.ps1` defining `Invoke-HwpProbe -Hwp`, which builds what it needs (text, a table) with generic sample content on the blank document the probe runner provides, exercises the feature, and returns one ordered dictionary of observations. Keep it small and ASCII where possible, so it reruns on any machine, and save it, like every script in the skill, as UTF-8 with BOM (Windows PowerShell 5.1 misreads Korean without one). Build with the document helpers of `scripts/hwp-document.ps1` (`Add-HwpText`, `New-HwpTable`, ...) rather than copying their COM calls, and follow the shape of the existing probes: any helper of the probe's own as a named function with typed parameters, every COM call whose result is not used piped to `Out-Null`, and COM return values cast with `[bool]` before they go into the dictionary. A probe that called a scriptblock instead (`& $insert 'x'`) failed with "Unable to cast Int32 to String"; the cause was not pinned down. Put the expected observations, the ones this entry records, in a `checks` dictionary of Booleans inside the result: the runner fails the probe and lists `failedChecks` when any is false, so `ok: true` means the recorded behaviour still holds, not just that nothing threw. Read text with `Get-HwpTextExport`, never `GetTextFile` directly (native-edit.md).
 3. Run it:
 
    ```powershell
@@ -49,7 +49,7 @@ When an edit relies on an action, parameter set, or COM member with no entry her
 
 Recording is done when the probe file exists, its JSON reports `ok: true` on the current build, and the entry names that build.
 
-Re-verifying on a new build (machine setup step 3): `hwp-probe.ps1 -All -OutputPath <scratch folder>` runs every probe in `scripts/probes/`; append the build to entries whose probes pass, and for a probe whose `failedChecks` lists a check, read its result, rewrite the entry and the check for what this build does, and note the difference by build. A failure with no `hancomBuild` happened while starting Hancom; `errorDetail` holds the position and stack trace.
+Re-verifying on a new build (machine setup step 3): `hwp-probe.ps1 -All -OutputPath <scratch folder>` runs every probe in `scripts/probes/`; append the build to entries whose probes pass (each entry lists only the builds its probe actually ran on; nothing more is expected), and for a probe whose `failedChecks` lists a check, read its result, rewrite the entry and the check for what this build does, and note the difference by build. A failure with no `hancomBuild` happened while starting Hancom; `errorDetail` holds the position and stack trace.
 
 ## Calling from PowerShell
 
@@ -57,14 +57,14 @@ Re-verifying on a new build (machine setup step 3): `hwp-probe.ps1 -All -OutputP
 - `HSet` exposes no `Item` or `CreateItemArray` to PowerShell, and some wrappers lack properties for documented items (`HShapeObject` has no `ShapeType`); set those with `HSet.SetItem` and read results back from markup with `Read-HwpXmlDocument $Hwp` (from `hwp-document.ps1`, available to task scripts and probes). It returns an `XmlDocument`: query it with `SelectNodes`, and match regular expressions against its `.OuterXml`.
 - To select one paragraph's whole text, call `Select-HwpParagraphText $Hwp <para> '<expected text>'` (also from `hwp-document.ps1`). HWPML's `CHAR` text leaves out inline elements such as `<LINEBREAK/>`, which still take a position each, so the end position is not simply the text length. The helper tries the text length plus 0–8 (`-MaxExtra`), compares each block's `saveblock` text with line breaks removed against the expected text, and returns the end position that matches, leaving the block selected; it throws when none matches. Pass `-Start 16` for a document's first paragraph. The `saveblock` text of a block from position 0 starts with the paragraph's bullet or number (`○ `), which is not `CHAR` text, and the TEXT export writes some characters as numeric references (`•` as `&#8226;`); the helper decodes those and, from position 0, accepts a prefix of up to 16 characters before the whole expected text. Verified: 12.0.0.4645, 2026-12-16, on two real documents (an HWPX with bullets and a line break, an HWP with `•`): all 68 plain body paragraphs selected; the line-break paragraph ended at text length + 1.
 - Array items need the action-object route; see TableCreate.
-- verified: 11.0.0.9166, 2026-11-25; 12.0.0.4645, 2026-12-16 (all probes below)
+- verified: 11.0.0.9166, 2026-11-25; 12.0.0.4645, 2026-12-16
 
 ## Entries
 
 ### AllReplace
 
 - Call: `$set = $Hwp.HParameterSet.HFindReplace; $Hwp.HAction.GetDefault('AllReplace', $set.HSet)`; set `FindString`, `ReplaceString`, `IgnoreMessage = 1`, `Direction = 2` (whole document); then `$Hwp.HAction.Execute('AllReplace', $set.HSet)`. The probe places the cursor with `$Hwp.MovePos(2, 0, 0)` (document start) or `MovePos(3, 0, 0)` (document end).
-- Observed: every occurrence is replaced regardless of cursor position. The return value follows the cursor, not the result: from the document start it returned `False` even after replacing; from the document end it returned `True`; with no occurrence it returned `False`. Confirm success by counting occurrences in `GetTextFile('TEXT','')` before and after.
+- Observed: every occurrence is replaced regardless of cursor position. The return value follows the cursor, not the result: from the document start it returned `False` even after replacing; from the document end it returned `True`; with no occurrence it returned `False`. Confirm success by counting occurrences in `GetTextFile('TEXT','')` before and after; `Invoke-HwpReplaceAll $Hwp '<find>' '<with>' <expected count>` (hwp-document.ps1) does both and throws, changing nothing, when the count before differs (verified 12.0.0.4645, 2026-12-19).
 - verified: 11.0.0.9166, 2026-11-25; 12.0.0.4645, 2026-12-16
 - Probe: `scripts/probes/allreplace.ps1`
 - Manual: `ParameterSetTable_2504` § 57 FindReplace (`Direction` 2 = whole document; `IgnoreMessage` suppresses message boxes).
@@ -72,7 +72,7 @@ Re-verifying on a new build (machine setup step 3): `hwp-probe.ps1 -All -OutputP
 
 ### Text input and breaks (InsertText, BreakLine, BreakPara, BreakPage, special spaces)
 
-- Call: `HInsertText.Text` with `InsertText`; `$Hwp.HAction.Run('BreakLine' | 'BreakPara' | 'BreakPage' | 'InsertFixedWidthSpace' | 'InsertNonBreakingSpace')`.
+- Call: `Add-HwpText $Hwp '<text>'` (hwp-document.ps1: `HInsertText.Text` with `GetDefault` and `Execute('InsertText')`; every probe types this way since 2026-12-19); `$Hwp.HAction.Run('BreakLine' | 'BreakPara' | 'BreakPage' | 'InsertFixedWidthSpace' | 'InsertNonBreakingSpace')`.
 - Observed: `BreakLine` puts `<LINEBREAK/>` inside the paragraph, which `GetTextFile('TEXT','')` drops (the two lines run together). `BreakPara` starts a paragraph that inherits the current char and paragraph shape. `BreakPage` starts a paragraph marked `PageBreak="true"`, and `$Hwp.PageCount` then reads 2. `InsertFixedWidthSpace` and `InsertNonBreakingSpace` put `<FWSPACE/>` and `<NBSPACE/>` into the text. Each `Run` returned `True`.
 - verified: 11.0.0.9166, 2026-11-25; 12.0.0.4645, 2026-12-16
 - Probe: `scripts/probes/text-input.ps1`
@@ -117,7 +117,7 @@ Re-verifying on a new build (machine setup step 3): `hwp-probe.ps1 -All -OutputP
 
 ### TableCreate (with TableLowerCell, MoveDocEnd)
 
-- Call: arrays need the action-object route: `$action = $Hwp.CreateAction('TableCreate'); $set = $action.CreateSet(); $action.GetDefault($set)`; `SetItem` `Rows`, `Cols`, `WidthType = 2`, `HeightType = 1`; `$set.CreateItemArray('ColWidth', n)` and `'RowHeight'`, each filled with `.SetItem(index, value)`; `$table = $set.CreateItemSet('TableProperties', 'Table')` with `TreatAsChar = 1`, `CellMargin<Side>`, `OutsideMargin<Side>`; `$action.Execute($set)`. Through `HParameterSet.HTableCreation`, `CreateItemArray` returns nothing and the arrays cannot be filled; that route still makes a table of default cell sizes (`$create = $Hwp.HParameterSet.HTableCreation`, `GetDefault('TableCreate', $create.HSet)`, `Rows`, `Cols`, `TableProperties.TreatAsChar = 1`, `Execute`), which the cell probes use.
+- Call: arrays need the action-object route: `$action = $Hwp.CreateAction('TableCreate'); $set = $action.CreateSet(); $action.GetDefault($set)`; `SetItem` `Rows`, `Cols`, `WidthType = 2`, `HeightType = 1`; `$set.CreateItemArray('ColWidth', n)` and `'RowHeight'`, each filled with `.SetItem(index, value)`; `$table = $set.CreateItemSet('TableProperties', 'Table')` with `TreatAsChar = 1`, `CellMargin<Side>`, `OutsideMargin<Side>`; `$action.Execute($set)`. Through `HParameterSet.HTableCreation`, `CreateItemArray` returns nothing and the arrays cannot be filled; that route still makes a table of default cell sizes, treated as a character: `New-HwpTable $Hwp <rows> <cols>` (hwp-document.ps1), which the cell probes use.
 - Observed: cell width = `ColWidth` + 2 × `CellMargin` (stored as the table's `INSIDEMARGIN`); cell height = `RowHeight` + 2 × the same margin. The caret starts in the first cell; `TableLowerCell` moves down; `MoveDocEnd` leaves the table into an empty paragraph that table creation adds after it. New cells store their own 510/141 `CELLMARGIN` with `HasMargin="false"`. Cells normally follow the table's common inner margin; "안 여백 지정" (`HasMargin`) is turned on only for a cell whose margin should differ from it, and only then is `CELLMARGIN` used (changing `CELLMARGIN` alone left the render unchanged). A second table in the same document received the previous table's outside margin instead of the requested one; set it again with TablePropertyDialog.
 - verified: 11.0.0.9166, 2026-11-25; 12.0.0.4645, 2026-12-16
 - Probe: `scripts/probes/table.ps1`
@@ -173,7 +173,7 @@ Re-verifying on a new build (machine setup step 3): `hwp-probe.ps1 -All -OutputP
 ### PutFieldText and MoveToField
 
 - Call: `$Hwp.PutFieldText('<name>{{n}}', 'text')`; `$Hwp.MoveToField('<name>{{n}}', $true, $true, $false)` puts the caret at the start of the field without selecting.
-- Observed: on a cell field, `PutFieldText` replaces all of the cell's paragraphs with one paragraph that keeps the shape of the cell's last paragraph (a left- then right-aligned cell came out right-aligned); reset the paragraph shape afterwards when the first and last differ. `MoveToField` returned `True` and is a dependable way into a named cell, from which `Table*Cell` moves reach unnamed neighbours.
+- Observed: on a cell field, `PutFieldText` replaces all of the cell's paragraphs with one paragraph that keeps the shape of the cell's last paragraph (a left- then right-aligned cell came out right-aligned); reset the paragraph shape afterwards when the first and last differ. `MoveToField` returned `True` and is a dependable way into a named cell, from which `Table*Cell` moves reach unnamed neighbours: `Enter-HwpCellFromField $Hwp '<name>{{n}}' @('TableRightCell', ...)` (hwp-document.ps1) does both and throws when one fails, and `Set-HwpListText $Hwp '<expected>' '<new>'` then replaces the cell's whole text after confirming it, throwing and changing nothing when it differs (verified 12.0.0.4645, 2026-12-19). `GetFieldText('<name>{{n}}')` reads a field back; strip a trailing U+0002, which some builds add.
 - verified: 11.0.0.9166, 2026-11-25; 12.0.0.4645, 2026-12-16
 - Probe: `scripts/probes/fields-and-ranges.ps1`
 - Manual: `HwpAutomation_2504` PutFieldText, MoveToField.
@@ -230,6 +230,7 @@ Re-verifying on a new build (machine setup step 3): `hwp-probe.ps1 -All -OutputP
 - Call: walk the controls from `$ctrl = $Hwp.HeadCtrl` with `$ctrl = $ctrl.Next` until `$null`, keeping those whose `[string]$ctrl.CtrlID` is `gso`; for each, `$anchor = $ctrl.GetAnchorPos(0)` (`Item('List')`, `Item('Para')`, `Item('Pos')`) and `$props = $ctrl.Properties`. Replace them last first: `$Hwp.DeleteCtrl($ctrl)`, `$Hwp.SetPos(list, para, pos)`, `$new = $Hwp.InsertPicture(...)` (InsertPicture), then copy the placement items one by one onto `$new.Properties` with `SetItem(item, $props.Item(item))` and assign it back. Items: `TreatAsChar`, `AffectsLine`, `VertRelTo`, `VertAlign`, `VertOffset`, `HorzRelTo`, `HorzAlign`, `HorzOffset`, `FlowWithText`, `AllowOverlap`, `WidthRelTo`, `Width`, `HeightRelTo`, `Height`, `ProtectSize`, `TextWrap`, `TextFlow`, `OutsideMargin<Side>`.
 - Observed: the walk reaches pictures inside table cells too; a picture in a cell is anchored in the cell's list (`List` above 0). `DeleteCtrl` and `SetPos` returned `True`, and the new picture took the old one's anchor, size and placement, a floating one (`TreatAsChar` 0, offsets from paragraph and column) included. Assigning the old `Properties` set whole (`$new.Properties = $props`) brings the old image back as well as its placement, so copy the items instead. A deleted picture's `BinItem` number is reused by the next inserted one, so compare image data, not `BinItem`, to tell old from new. Pictures are distinguished by `Width`x`Height` when no two share a size. On a five-page press release (HWPX, nine pictures: logos, one floating, three full-width images) every picture was replaced with nothing else moving.
 - verified: 12.0.0.4645, 2026-12-19
+- Helpers: `Get-HwpDrawingObjects $Hwp` lists the drawing objects (Ctrl, List, Para, Pos, Width, Height, Size) and `Set-HwpPicture $Hwp <object> '<image path>'` replaces one this way (hwp-document.ps1); the probe replaces two pictures with it.
 - Probe: `scripts/probes/picture-replace.ps1`
 - Manual: `HwpAutomation_2504` HeadCtrl, Ctrl (Next, CtrlID, Properties, GetAnchorPos), DeleteCtrl, SetPos; `ParameterSetTable_2504` § 105 ShapeObject.
 - UI: 그림 바꾸기 ([그림] 탭 > 바꾸기/저장 > 그림 바꾸기, keeping the picture's size; also in [문서 정보] > 그림 정보).

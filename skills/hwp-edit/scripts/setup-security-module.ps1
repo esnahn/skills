@@ -24,10 +24,10 @@ if ($Mode -eq 'Check') {
     $exists = $hadValue -and $oldKind -eq [Microsoft.Win32.RegistryValueKind]::String -and
         [IO.Path]::IsPathRooted([string]$oldValue) -and [IO.File]::Exists([string]$oldValue)
     $hash = if ($exists) { (Get-FileHash -LiteralPath ([string]$oldValue) -Algorithm SHA256).Hash } else { $null }
-    # Hancom's automation class (security-module.md, Hancom COM registration); read-only.
-    $comServer = $null
-    $comKey = [Microsoft.Win32.Registry]::ClassesRoot.OpenSubKey('WOW6432Node\CLSID\{2291CF00-64A1-4877-A9B4-68CFE89612D6}\LocalServer32', $false)
-    if ($null -ne $comKey) { try { $comServer = [string]$comKey.GetValue('') } finally { $comKey.Dispose() } }
+    # Hancom's automation class (security-module.md, Hancom COM registration), read in both registry views
+    # the way the runners find it; read-only.
+    . (Join-Path $PSScriptRoot 'hancom-session.ps1')
+    $comServer = Find-HwpAutomationServer
     [pscustomobject]@{ComRegistered=[bool]$comServer; ComServer=$comServer; Registered=$hadValue; Path=$oldValue; FileExists=$exists; Sha256=$hash; KnownHash=($hash -ceq $expectedHash); ComTested=$false}
     return
 }

@@ -4,12 +4,6 @@
 # Ledger: references/verified-api.md (Moving blocks without the clipboard).
 function Invoke-HwpProbe {
     param($Hwp)
-    function Add-ProbeText([string]$Text) {
-        $insert = $Hwp.HParameterSet.HInsertText
-        $Hwp.HAction.GetDefault('InsertText', $insert.HSet) | Out-Null
-        $insert.Text = $Text
-        $Hwp.HAction.Execute('InsertText', $insert.HSet) | Out-Null
-    }
     function Set-ProbeParagraph([int]$Align) {
         $set = $Hwp.HParameterSet.HParaShape
         $Hwp.HAction.GetDefault('ParagraphShape', $set.HSet) | Out-Null
@@ -41,17 +35,17 @@ function Invoke-HwpProbe {
     function New-ProbeDocument {
         # Paragraph 0 holds the section/column controls, so the source paragraph is paragraph 1.
         $Hwp.Clear(1) | Out-Null
-        Add-ProbeText 'head'
+        Add-HwpText $Hwp 'head'
         $Hwp.HAction.Run('BreakPara') | Out-Null
         Set-ProbeParagraph 3
         Set-ProbeChar 1 255
-        Add-ProbeText 'red bold '
+        Add-HwpText $Hwp 'red bold '
         Set-ProbeChar 0 16711680
-        Add-ProbeText 'blue'
+        Add-HwpText $Hwp 'blue'
         $Hwp.HAction.Run('BreakPara') | Out-Null
         Set-ProbeParagraph 1
         Set-ProbeChar 0 0
-        Add-ProbeText 'target'
+        Add-HwpText $Hwp 'target'
     }
 
     $sentinel = 'hwp-probe-' + [guid]::NewGuid().ToString('N')

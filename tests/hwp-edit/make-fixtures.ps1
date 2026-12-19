@@ -55,7 +55,7 @@ function Invoke-HwpProbe {
     [IO.File]::WriteAllText((Join-Path $folder 'layout.hwpml.xml'), (Get-HwpTextExport $Hwp 'HWPML2X' ''), [Text.UTF8Encoding]::new($false))
     $hwpx = Join-Path $folder 'layout.hwpx'
     $built.saved = [bool]$Hwp.SaveAs($hwpx, 'HWPX', '')
-    $expected = [ordered]@{ hancomBuild = [string]$Hwp.Version; pages = [int]$Hwp.PageCount; paragraphs = @($measured) }
+    $expected = [ordered]@{ hancomBuild = ([string]$Hwp.Version -replace ',\s*', '.'); pages = [int]$Hwp.PageCount; paragraphs = @($measured) }
     [IO.File]::WriteAllText((Join-Path $folder 'layout.expected.json'), (ConvertTo-Json -InputObject $expected -Depth 6), [Text.UTF8Encoding]::new($false))
     $checks = [ordered]@{}
     foreach ($key in $built.Keys) { $checks[$key] = $built[$key] }

@@ -2,10 +2,7 @@
 # return value tell whether anything was replaced? Ledger: references/verified-api.md (AllReplace).
 function Invoke-HwpProbe {
     param($Hwp)
-    $insert = $Hwp.HParameterSet.HInsertText
-    $Hwp.HAction.GetDefault('InsertText', $insert.HSet) | Out-Null
-    $insert.Text = 'alpha beta alpha'
-    $Hwp.HAction.Execute('InsertText', $insert.HSet) | Out-Null
+    Add-HwpText $Hwp 'alpha beta alpha'
 
     function Get-ProbeText { (Get-HwpTextExport $Hwp 'TEXT' '').Trim() }
     function Invoke-ProbeReplace([string]$Find, [string]$Replace, [string]$Cursor) {
@@ -24,10 +21,22 @@ function Invoke-HwpProbe {
     )
     $applied = ((Get-ProbeText) -ceq 'gamma beta gamma')
     $differ = (@($cases | ForEach-Object { $_.returned } | Select-Object -Unique).Count -gt 1)
+    # Invoke-HwpReplaceAll (hwp-document.ps1): replaces after confirming the count; a wrong count throws
+    # before anything changes.
+    Invoke-HwpReplaceAll $Hwp 'gamma' 'omega' 2
+    $helperText = (Get-HwpDocumentText $Hwp).Trim()
+    $wrongCount = try { Invoke-HwpReplaceAll $Hwp 'omega' 'x' 3; 'no error' } catch { $_.Exception.Message }
+    $afterWrong = (Get-HwpDocumentText $Hwp).Trim()
     return [ordered]@{
         cases = $cases
         allReplacementsApplied = $applied
         returnValuesDiffer = $differ
-        checks = [ordered]@{ everyOccurrenceReplaced = $applied; returnValueFollowsCursorNotResult = $differ }
+        helperText = $helperText
+        wrongCount = $wrongCount
+        checks = [ordered]@{
+            everyOccurrenceReplaced = $applied; returnValueFollowsCursorNotResult = $differ
+            helperReplaces = ($helperText -ceq 'omega beta omega')
+            helperRefusesWrongCount = ($wrongCount -like '*occurs 2 times, expected 3*' -and $afterWrong -ceq $helperText)
+        }
     }
 }

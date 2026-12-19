@@ -66,6 +66,84 @@ if ($tables.Count -eq 1) {
 $geometry = Get-Geometry $xml | ConvertFrom-Json
 Test-That 'geometry lists the table, row and cells' ((@($geometry | ForEach-Object { $_.tag }) -join ',') -ceq 'TABLE,ROW,CELL,CELL') (@($geometry | ForEach-Object { $_.tag }) -join ',')
 
+# Inspect's paragraphLines (Get-HwpParagraphLineReport): the caret is stood in for by a scriptblock that
+# records which paragraphs it was asked for.
+$asked = [Collections.Generic.List[int]]::new()
+$fakeCaret = { param($para) $asked.Add($para); @('caret line one', 'c') }
+$report = Get-HwpParagraphLineReport $body $layout $fakeCaret
+$unknownParas = @(for ($i = 0; $i -lt $layout.Count; $i++) { if ($null -eq $layout[$i].lines -and $body[$i].Trim()) { $i } })
+Test-That 'fixture layout agrees with its HWPML' $report.Agrees
+Test-That 'only paragraphs with unverified elements go to the caret' ((@($asked) -join ',') -ceq ($unknownParas -join ',')) "caret asked for $(@($asked) -join ','), expected $($unknownParas -join ',')"
+Test-That 'one record per paragraph with text' ($report.Lines.Count -eq @($body | Where-Object { $_.Trim() }).Count) "$($report.Lines.Count) records"
+foreach ($record in $report.Lines) {
+    $want = if ($unknownParas -contains $record.para) { 'caret' } else { 'hwpx' }
+    Test-That "paragraph $($record.para) source is $want" ($record.source -ceq $want) "got $($record.source)"
+    Test-That "paragraph $($record.para) start is its first 30 characters" ($record.start -ceq $body[$record.para].Substring(0, [Math]::Min(30, $body[$record.para].Length)))
+}
+$hwpxRecord = $report.Lines | Where-Object { $_.source -eq 'hwpx' } | Select-Object -First 1
+if ($null -ne $hwpxRecord) {
+    $direct = Get-HwpLineSummary $layout[$hwpxRecord.para].lines
+    Test-That 'a hwpx record carries the layout summary' ($hwpxRecord.lineCount -eq $direct.lineCount -and $hwpxRecord.lastLine -ceq $direct.lastLine)
+}
+$asked.Clear()
+$disagreeing = Get-HwpParagraphLineReport @($body + 'one paragraph more') $layout $fakeCaret
+Test-That 'a layout that disagrees with the HWPML is not trusted' (-not $disagreeing.Agrees -and @($disagreeing.Lines | Where-Object { $_.source -ne 'caret' }).Count -eq 0) "agrees $($disagreeing.Agrees)"
+Test-That 'then every paragraph with text goes to the caret' ($asked.Count -eq $disagreeing.Lines.Count -and $asked.Count -gt 0)
+$empty = Get-HwpParagraphLineReport @('', '   ') @() $fakeCaret
+Test-That 'empty paragraphs are skipped' ($empty.Lines.Count -eq 0)
+
+# Fill plans (Read-Plan), written to a temporary folder.
+$planDir = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ('hwp-edit-tests-' + [Guid]::NewGuid().ToString('N')))).FullName
+try {
+    $hash = 'a' * 64
+    function Test-Plan([string]$Name, [string]$Json, [string]$ExpectedError) {
+        $path = Join-Path $planDir "$([Guid]::NewGuid().ToString('N')).json"
+        [IO.File]::WriteAllText($path, $Json, [Text.UTF8Encoding]::new($false))
+        $got = try { Read-Plan $path | Out-Null; '' } catch { $_.Exception.Message }
+        Test-That "plan: $Name" ($got -ceq $ExpectedError) "got [$got], expected [$ExpectedError]"
+    }
+    Test-Plan 'valid' "{`"sourceSha256`":`"$hash`",`"fields`":[{`"name`":`"a{{0}}`",`"expected`":`"`",`"text`":`"x`"}]}" ''
+    Test-Plan 'short hash' '{"sourceSha256":"abc","fields":[{"name":"a{{0}}","expected":"","text":"x"}]}' 'Plan requires sourceSha256 (64 hex characters).'
+    Test-Plan 'no fields' "{`"sourceSha256`":`"$hash`",`"fields`":[]}" 'Plan requires a nonempty fields array.'
+    Test-Plan 'missing text' "{`"sourceSha256`":`"$hash`",`"fields`":[{`"name`":`"a{{0}}`",`"expected`":`"`"}]}" 'Each field requires string text.'
+    Test-Plan 'field separator' "{`"sourceSha256`":`"$hash`",`"fields`":[{`"name`":`"a{{0}}`",`"expected`":`"`",`"text`":`"x\u0002y`"}]}" 'Field separator U+0002 is not allowed.'
+    Test-Plan 'name without index' "{`"sourceSha256`":`"$hash`",`"fields`":[{`"name`":`"a`",`"expected`":`"`",`"text`":`"x`"}]}" 'Use unique indexed field names, e.g. applicant{{0}}.'
+    Test-Plan 'duplicate name' "{`"sourceSha256`":`"$hash`",`"fields`":[{`"name`":`"a{{0}}`",`"expected`":`"`",`"text`":`"x`"},{`"name`":`"a{{0}}`",`"expected`":`"`",`"text`":`"y`"}]}" 'Use unique indexed field names, e.g. applicant{{0}}.'
+} finally { Remove-Item -LiteralPath $planDir -Recurse -Force }
+
+# The ledger (references/verified-api.md) against the files it names: every Index row leads to an entry,
+# every probe path exists, every probe is named by an entry, and every document helper is in the Index.
+# It records what was run, on the builds listed; nothing here asks for more builds.
+$skill = Join-Path $PSScriptRoot '..\..\skills\hwp-edit'
+$repo = Join-Path $PSScriptRoot '..\..'
+$ledgerLines = [IO.File]::ReadAllLines((Join-Path $skill 'references\verified-api.md'))
+$headings = @($ledgerLines | Where-Object { $_ -match '^### ' } | ForEach-Object { $_.Substring(4) })
+$section = ''; $indexNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal); $named = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($line in $ledgerLines) {
+    if ($line -match '^## (.+)$') { $section = $Matches[1]; continue }
+    if ($section -eq 'Index' -and $line -match '^\| `' ) {
+        $cells = $line.Trim('|').Split('|')
+        $entry = $cells[1].Trim()
+        Test-That "Index row leads to an entry: $entry" (@($headings | Where-Object { $_.StartsWith($entry, [StringComparison]::Ordinal) }).Count -ge 1 -or $entry -ceq 'Calling from PowerShell')
+        foreach ($m in [regex]::Matches($cells[0], '`([^`(]+)')) { [void]$indexNames.Add($m.Groups[1].Value) }
+    }
+    if ($line -match '^- Probes?: (.+)$') {
+        foreach ($m in [regex]::Matches($Matches[1], '`([^`]+\.ps1)`')) {
+            $path = $m.Groups[1].Value
+            $full = if ($path.StartsWith('tests/')) { Join-Path $repo $path } else { Join-Path $skill $path }
+            Test-That "probe named in the ledger exists: $path" ([IO.File]::Exists($full))
+            [void]$named.Add([IO.Path]::GetFileName($path))
+        }
+    }
+}
+foreach ($probe in Get-ChildItem -LiteralPath (Join-Path $skill 'scripts\probes') -Filter *.ps1) {
+    Test-That "probe has a ledger entry: $($probe.Name)" ($named.Contains($probe.Name))
+}
+$documentAst = [Management.Automation.Language.Parser]::ParseFile((Join-Path $skill 'scripts\hwp-document.ps1'), [ref]$null, [ref]$null)
+foreach ($definition in $documentAst.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+    Test-That "document helper is in the ledger Index: $($definition.Name)" ($indexNames.Contains($definition.Name))
+}
+
 if ($failures.Count) {
     $failures | ForEach-Object { [Console]::Error.WriteLine("FAIL $_") }
     [Console]::Error.WriteLine("$($failures.Count) failed, $passed passed (fixtures from Hancom $($expected.hancomBuild)).")

@@ -17,10 +17,7 @@ function Invoke-HwpProbe {
     $set.BreakNonLatinWord = 1
     $returned = $Hwp.HAction.Execute('ParagraphShape', $set.HSet)
 
-    $insert = $Hwp.HParameterSet.HInsertText
-    $Hwp.HAction.GetDefault('InsertText', $insert.HSet) | Out-Null
-    $insert.Text = 'sample paragraph'
-    $Hwp.HAction.Execute('InsertText', $insert.HSet) | Out-Null
+    Add-HwpText $Hwp 'sample paragraph'
 
     # LineWrap (ParameterSetTable mislabels it as a line-height flag): value -> HWPML name, one paragraph each.
     foreach ($value in 0, 1, 2) {
@@ -29,9 +26,7 @@ function Invoke-HwpProbe {
         $Hwp.HAction.GetDefault('ParagraphShape', $wrap.HSet) | Out-Null
         $wrap.LineWrap = $value
         $Hwp.HAction.Execute('ParagraphShape', $wrap.HSet) | Out-Null
-        $Hwp.HAction.GetDefault('InsertText', $insert.HSet) | Out-Null
-        $insert.Text = "line wrap $value"
-        $Hwp.HAction.Execute('InsertText', $insert.HSet) | Out-Null
+        Add-HwpText $Hwp "line wrap $value"
     }
 
     # A bullet heading (PutBullet) cleared again with HeadingType = 0; then a hanging indent in its own paragraph.
@@ -44,17 +39,13 @@ function Invoke-HwpProbe {
     $headingAfterBulletAction = $bulletApplied.HeadingType
     $bulletApplied.HeadingType = 0
     $Hwp.HAction.Execute('ParagraphShape', $bulletApplied.HSet) | Out-Null
-    $Hwp.HAction.GetDefault('InsertText', $insert.HSet) | Out-Null
-    $insert.Text = 'cleared'
-    $Hwp.HAction.Execute('InsertText', $insert.HSet) | Out-Null
+    Add-HwpText $Hwp 'cleared'
     $Hwp.HAction.Run('BreakPara') | Out-Null
     $hang = $Hwp.HParameterSet.HParaShape
     $Hwp.HAction.GetDefault('ParagraphShape', $hang.HSet) | Out-Null
     $hang.LineWrap = 0; $hang.Indentation = -3964; $hang.BreakNonLatinWord = 0
     $Hwp.HAction.Execute('ParagraphShape', $hang.HSet) | Out-Null
-    $Hwp.HAction.GetDefault('InsertText', $insert.HSet) | Out-Null
-    $insert.Text = 'hanging'
-    $Hwp.HAction.Execute('InsertText', $insert.HSet) | Out-Null
+    Add-HwpText $Hwp 'hanging'
 
     $xml = Read-HwpXmlDocument $Hwp
     $all = @($xml.SelectNodes('//BODY/SECTION/P'))

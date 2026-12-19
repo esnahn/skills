@@ -1,8 +1,117 @@
 ﻿# Document helpers: the only commands a task script or probe has besides $Hwp itself. New-HwpTaskModule
 # (hancom-session.ps1) loads this file into their module, and task-lint rejects any other command of the
 # skill's scripts. Self-contained: it uses nothing from hancom-session.ps1, which dot-sources it for the
-# runners. Read text and HWPML back, measure laid-out lines, select a paragraph's text, move blocks.
+# runners. Read text and HWPML back, measure laid-out lines, select a paragraph's text, move blocks, and
+# the edits recorded in references/verified-api.md: type text, replace all, enter and rewrite a cell,
+# replace pictures, make a table. Each throws when its check fails, so a task script stops at the first
+# surprise. Helpers that return several items write them to the pipeline: wrap a call in @(...).
 Set-StrictMode -Version Latest
+
+function Add-HwpText($Hwp, [string]$Text) {
+    # Types $Text at the caret (InsertText), taking the character shape there. One paragraph's text: break
+    # paragraphs with $Hwp.HAction.Run('BreakPara').
+    $set = $Hwp.HParameterSet.HInsertText
+    $Hwp.HAction.GetDefault('InsertText', $set.HSet) | Out-Null
+    $set.Text = $Text
+    $Hwp.HAction.Execute('InsertText', $set.HSet) | Out-Null
+}
+
+function Get-HwpDocumentText($Hwp) {
+    # The whole document's text (TEXT export, numeric references decoded). Inline elements such as line
+    # breaks are dropped, so text on either side runs together.
+    return ConvertFrom-HwpTextReference (Get-HwpTextExport $Hwp 'TEXT' '')
+}
+
+function Get-HwpTextCount([string]$Text, [string]$Find) {
+    # How many times $Find occurs in $Text (case-sensitive, not overlapping).
+    if (-not $Find) { throw 'Get-HwpTextCount: Find must not be empty.' }
+    return ([regex]::Matches($Text, [regex]::Escape($Find))).Count
+}
+
+function Invoke-HwpReplaceAll($Hwp, [string]$Find, [string]$With, [int]$Expected) {
+    # Replaces every occurrence of $Find in the document with $With (AllReplace over the whole document),
+    # after confirming the document holds exactly $Expected occurrences, and confirms afterwards that they
+    # are gone (AllReplace's return value follows the caret, not the result). Throws on either count.
+    $before = Get-HwpTextCount (Get-HwpDocumentText $Hwp) $Find
+    if ($before -ne $Expected) { throw "Invoke-HwpReplaceAll: [$Find] occurs $before times, expected $Expected." }
+    if ($Expected -eq 0) { return }
+    $set = $Hwp.HParameterSet.HFindReplace
+    $Hwp.HAction.GetDefault('AllReplace', $set.HSet) | Out-Null
+    $set.FindString = $Find; $set.ReplaceString = $With; $set.IgnoreMessage = 1; $set.Direction = 2
+    $Hwp.HAction.Execute('AllReplace', $set.HSet) | Out-Null
+    $left = Get-HwpTextCount (Get-HwpDocumentText $Hwp) $Find
+    $fromWith = if ($With) { $Expected * (Get-HwpTextCount $With $Find) } else { 0 }
+    if ($left -ne $fromWith) { throw "Invoke-HwpReplaceAll: [$Find] still occurs $left times after replacing." }
+}
+
+function Enter-HwpCellFromField($Hwp, [string]$Field, [string[]]$Moves = @()) {
+    # Puts the caret in the cell named $Field ('<name>{{n}}', MoveToField), then takes each move in turn to
+    # reach an unnamed neighbour: TableLowerCell, TableUpperCell, TableRightCell, TableLeftCell. A merged
+    # cell is entered again on each row it spans (verified-api.md, Cell navigation and merging).
+    $allowed = 'TableLowerCell', 'TableUpperCell', 'TableRightCell', 'TableLeftCell'
+    foreach ($move in $Moves) { if ($move -cnotin $allowed) { throw "Enter-HwpCellFromField: $move is not a cell move ($($allowed -join ', '))." } }
+    if (-not $Hwp.MoveToField($Field, $true, $true, $false)) { throw "Enter-HwpCellFromField: field $Field not found." }
+    foreach ($move in $Moves) { if (-not $Hwp.HAction.Run($move)) { throw "Enter-HwpCellFromField: $move failed from $Field." } }
+}
+
+function Set-HwpListText($Hwp, [string]$Expected, [string]$Text) {
+    # With the caret in a cell (or any list), replaces the list's whole text with $Text after confirming it
+    # is $Expected (line breaks ignored, numeric references decoded); throws, changing nothing, when it is
+    # not. The new text takes the list's first character shape. $Text is one paragraph's text.
+    $Hwp.HAction.Run('Cancel') | Out-Null
+    $Hwp.HAction.Run('MoveListBegin') | Out-Null
+    $Hwp.HAction.Run('MoveSelListEnd') | Out-Null
+    $got = ConvertFrom-HwpTextReference ((Get-HwpTextExport $Hwp 'TEXT' 'saveblock') -replace "[`r`n]", '')
+    if ($got -cne ($Expected -replace "[`r`n]", '')) {
+        $Hwp.HAction.Run('Cancel') | Out-Null
+        throw "Set-HwpListText: the list holds [$got], expected [$Expected]."
+    }
+    if ($got) { $Hwp.HAction.Run('Delete') | Out-Null } else { $Hwp.HAction.Run('Cancel') | Out-Null }
+    if ($Text) { Add-HwpText $Hwp $Text }
+}
+
+function Get-HwpDrawingObjects($Hwp) {
+    # The document's drawing objects (CtrlID 'gso': pictures and other drawn shapes alike), in document
+    # order, cells included: Ctrl, List, Para, Pos (its anchor, GetAnchorPos), Width, Height and Size
+    # ('<Width>x<Height>', HWPUNIT), which matches the SIZE of the PICTURE elements in Read-HwpXmlDocument.
+    $ctrl = $Hwp.HeadCtrl
+    while ($null -ne $ctrl) {
+        if ([string]$ctrl.CtrlID -ceq 'gso') {
+            $anchor = $ctrl.GetAnchorPos(0); $props = $ctrl.Properties
+            [pscustomobject]@{ Ctrl = $ctrl; List = [int]$anchor.Item('List'); Para = [int]$anchor.Item('Para'); Pos = [int]$anchor.Item('Pos')
+                Width = [int]$props.Item('Width'); Height = [int]$props.Item('Height'); Size = "$($props.Item('Width'))x$($props.Item('Height'))" }
+        }
+        $ctrl = $ctrl.Next
+    }
+}
+
+function Set-HwpPicture($Hwp, $Object, [string]$Path) {
+    # Replaces the picture $Object (from Get-HwpDrawingObjects) with the image file $Path in place: same
+    # anchor, size and placement (inline or floating, offsets, wrapping, outside margins). Replace several
+    # last first (Sort-Object List, Para, Pos -Descending), or read the list again after each.
+    if (-not [IO.File]::Exists($Path)) { throw "Set-HwpPicture: no image file $Path." }
+    $old = $Object.Ctrl.Properties
+    if (-not $Hwp.DeleteCtrl($Object.Ctrl)) { throw "Set-HwpPicture: could not delete the $($Object.Size) object." }
+    if (-not $Hwp.SetPos($Object.List, $Object.Para, $Object.Pos)) { throw "Set-HwpPicture: could not return to $($Object.List)/$($Object.Para)/$($Object.Pos)." }
+    $new = $Hwp.InsertPicture($Path, $true, 0, $false, $false, 0, 0, 0)
+    if ($null -eq $new) { throw "Set-HwpPicture: InsertPicture returned nothing for $Path." }
+    # Item by item: assigning the old Properties whole brings the old image back too.
+    $props = $new.Properties
+    foreach ($item in 'TreatAsChar', 'AffectsLine', 'VertRelTo', 'VertAlign', 'VertOffset', 'HorzRelTo', 'HorzAlign', 'HorzOffset', 'FlowWithText',
+        'AllowOverlap', 'WidthRelTo', 'Width', 'HeightRelTo', 'Height', 'ProtectSize', 'TextWrap', 'TextFlow',
+        'OutsideMarginLeft', 'OutsideMarginRight', 'OutsideMarginTop', 'OutsideMarginBottom') { $props.SetItem($item, $old.Item($item)) }
+    $new.Properties = $props
+}
+
+function New-HwpTable($Hwp, [int]$Rows, [int]$Cols) {
+    # A table of $Rows x $Cols default-size cells, treated as a character, at the caret, which ends in the
+    # first cell; $Hwp.HAction.Run('MoveDocEnd') leaves it. Set column widths and row heights through the
+    # action-object route instead (verified-api.md, TableCreate).
+    $set = $Hwp.HParameterSet.HTableCreation
+    $Hwp.HAction.GetDefault('TableCreate', $set.HSet) | Out-Null
+    $set.Rows = $Rows; $set.Cols = $Cols; $set.TableProperties.TreatAsChar = 1
+    if (-not $Hwp.HAction.Execute('TableCreate', $set.HSet)) { throw "New-HwpTable: TableCreate failed ($Rows x $Cols)." }
+}
 function Get-HwpTextExport($Hwp, [string]$Format, [string]$Option = '') {
     # GetTextFile exports to a non-HWP format. On a document that has used
     # 변경 내용 추적, Hancom first asks "선택한 파일 형식으로 저장할까요?" [저장(Y)/취소(N)],
@@ -58,9 +167,17 @@ function Measure-HwpParagraphLines($Hwp, [int]$Para, [int]$List = 0) {
     }
     $Hwp.HAction.Run('Cancel') | Out-Null
     $lines = @($lines)
-    $widest = 0.0; foreach ($line in $lines) { if ($line.width -gt $widest) { $widest = $line.width } }
-    $ratio = if ($lines.Count -ge 2 -and $widest -gt 0) { [Math]::Round($lines[$lines.Count - 1].width / $widest, 3) } else { $null }
-    return [ordered]@{ list = $List; para = $Para; lineCount = $lines.Count; lastLineRatio = $ratio; lines = $lines }
+    $summary = Get-HwpLineSummary @($lines | ForEach-Object { $_.text })
+    return [ordered]@{ list = $List; para = $Para; lineCount = $lines.Count; lastLineRatio = $summary.lastLineRatio; lines = $lines }
+}
+
+function Get-HwpLineSummary([string[]]$Lines) {
+    # lineCount, lastLineRatio (last line width / widest line, by Get-HwpTextWidth of each line without
+    # trailing spaces; null for one line) and lastLine. Measure-HwpParagraphLines and Inspect both use it.
+    $widths = @(foreach ($line in $Lines) { Get-HwpTextWidth $line.TrimEnd() })
+    $widest = 0.0; foreach ($w in $widths) { if ($w -gt $widest) { $widest = $w } }
+    $ratio = if ($Lines.Count -ge 2 -and $widest -gt 0) { [Math]::Round($widths[$widths.Count - 1] / $widest, 3) } else { $null }
+    return [ordered]@{ lineCount = $Lines.Count; lastLineRatio = $ratio; lastLine = $(if ($Lines.Count) { $Lines[$Lines.Count - 1] } else { '' }) }
 }
 
 function Export-HwpBlock($Hwp, [string]$Format = 'HWPML2X') {

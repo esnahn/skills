@@ -3,21 +3,15 @@
 # Ledger: references/verified-api.md (Measuring laid-out lines).
 function Invoke-HwpProbe {
     param($Hwp)
-    function Add-ProbeText([string]$Text) {
-        $insert = $Hwp.HParameterSet.HInsertText
-        $Hwp.HAction.GetDefault('InsertText', $insert.HSet) | Out-Null
-        $insert.Text = $Text
-        $Hwp.HAction.Execute('InsertText', $insert.HSet) | Out-Null
-    }
     # Paragraph 0 holds the section/column controls; the measured paragraphs are 1 and 2.
-    Add-ProbeText 'head'
+    Add-HwpText $Hwp 'head'
     $Hwp.HAction.Run('BreakPara') | Out-Null
     $long = ('가나다라마바사아자차카타파하 ' * 12).Trim() + ' 끝'
-    Add-ProbeText $long
+    Add-HwpText $Hwp $long
     $Hwp.HAction.Run('BreakPara') | Out-Null
-    Add-ProbeText 'one line'
+    Add-HwpText $Hwp 'one line'
     $Hwp.HAction.Run('BreakPara') | Out-Null
-    Add-ProbeText 'tail'
+    Add-HwpText $Hwp 'tail'
 
     $wrapped = Measure-HwpParagraphLines $Hwp 1
     $single = Measure-HwpParagraphLines $Hwp 2

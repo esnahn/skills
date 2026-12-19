@@ -3,11 +3,7 @@
 # Ledger: references/verified-api.md (TablePropertyDialog).
 function Invoke-HwpProbe {
     param($Hwp)
-    $table = $Hwp.HParameterSet.HTableCreation
-    $Hwp.HAction.GetDefault('TableCreate', $table.HSet) | Out-Null
-    $table.Rows = 2; $table.Cols = 1
-    $table.TableProperties.TreatAsChar = 1
-    $Hwp.HAction.Execute('TableCreate', $table.HSet) | Out-Null
+    New-HwpTable $Hwp 2 1
     function Get-CellMargins {
         @((Read-HwpXmlDocument $Hwp).SelectNodes('//TABLE/ROW/CELL') | ForEach-Object { "HasMargin=$($_.GetAttribute('HasMargin')) " + $_.SelectSingleNode('./CELLMARGIN').OuterXml })
     }
@@ -41,10 +37,7 @@ function Invoke-HwpProbe {
         $cell.HSet.SetItem('ShapeType', 3)
         $cell.ShapeTableCell.LineWrap = $value
         $Hwp.HAction.Execute('TablePropertyDialog', $cell.HSet) | Out-Null
-        $text = $Hwp.HParameterSet.HInsertText
-        $Hwp.HAction.GetDefault('InsertText', $text.HSet) | Out-Null
-        $text.Text = "wrap $value"
-        $Hwp.HAction.Execute('InsertText', $text.HSet) | Out-Null
+        Add-HwpText $Hwp "wrap $value"
     }
     $xml = Read-HwpXmlDocument $Hwp
     foreach ($node in $xml.SelectNodes('//TABLE/ROW/CELL')) {

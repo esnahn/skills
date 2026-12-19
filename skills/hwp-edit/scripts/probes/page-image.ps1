@@ -3,11 +3,8 @@
 # Ledger: references/verified-api.md (CreatePageImage).
 function Invoke-HwpProbe {
     param($Hwp)
-    $insert = $Hwp.HParameterSet.HInsertText
     for ($i = 0; $i -lt 400; $i++) {
-        $Hwp.HAction.GetDefault('InsertText', $insert.HSet) | Out-Null
-        $insert.Text = "Line $i of a long sample document used to exercise lazy page layout after reopening."
-        $Hwp.HAction.Execute('InsertText', $insert.HSet) | Out-Null
+        Add-HwpText $Hwp "Line $i of a long sample document used to exercise lazy page layout after reopening."
         [void]$Hwp.HAction.Run('BreakPara')
     }
     $dir = Join-Path ([IO.Path]::GetTempPath()) ('hwp-probe-' + [Guid]::NewGuid().ToString('N'))

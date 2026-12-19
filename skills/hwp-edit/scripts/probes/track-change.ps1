@@ -29,14 +29,14 @@
     }
     if ((Get-HwpTextExport $Hwp 'TEXT' '') -match '^\s*$') {
         # Blank document: type text, turn tracking on, then edit under tracking.
-        $set = $Hwp.HParameterSet.HInsertText; $set.Text = 'alpha beta gamma'; [void]$Hwp.HAction.Execute('InsertText', $set.HSet)
+        Add-HwpText $Hwp 'alpha beta gamma'
         $obs.blank_initial = Get-TcState
         $Hwp.IsTrackChange = $true
         [void]$Hwp.HAction.Run('MoveDocBegin')
         # Text in a document's first paragraph starts at 16, after the section and column controls.
         [void]$Hwp.SelectText(0, 16, 0, 22); [void]$Hwp.HAction.Run('Delete')
         [void]$Hwp.HAction.Run('MoveDocEnd')
-        $set = $Hwp.HParameterSet.HInsertText; $set.Text = ' delta'; [void]$Hwp.HAction.Execute('InsertText', $set.HSet)
+        Add-HwpText $Hwp ' delta'
     }
     $obs.initial = Get-TcState
     $Hwp.IsTrackChange = $false
@@ -45,7 +45,7 @@
     $obs.afterApplyAll = Get-TcState
     # Typing after tracking is off must create no new marks.
     [void]$Hwp.HAction.Run('MoveDocEnd')
-    $set = $Hwp.HParameterSet.HInsertText; $set.Text = ' omega'; [void]$Hwp.HAction.Execute('InsertText', $set.HSet)
+    Add-HwpText $Hwp ' omega'
     $obs.afterTypingOff = Get-TcState
     foreach ($k in @($obs.Keys)) { if ($obs[$k] -is [System.Collections.IDictionary]) { $t = $obs[$k].text; $obs[$k].text = if ($t.Length -gt 80) { $t.Substring($t.Length - 80) } else { $t } } }
     Remove-Item -Recurse -Force $script:TcProbeDir

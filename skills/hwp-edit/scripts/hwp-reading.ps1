@@ -1,10 +1,31 @@
-﻿# Document reading for the runner (dot-source this file after hwp-document.ps1): reads a saved document
-# without Hancom, so tests can call it on fixture files (tests/hwp-edit). Not visible to task scripts, which
-# cannot save HWPX. Two sources:
+﻿# Reading for the runner (dot-source this file after hwp-document.ps1), all without Hancom, so tests can call
+# it on fixture files (tests/hwp-edit). Not visible to task scripts, which cannot save HWPX. Sources:
 # - HWPML (Read-HwpXmlDocument): body paragraph text, the table inventory, and table geometry.
 # - A HWPX file Hancom has just saved: each body paragraph's laid-out lines (hp:lineseg), which Hancom writes
-#   from its own layout, so only a file it saved in this run is current.
+#   from its own layout, so only a file it saved in this run is current. Get-HwpParagraphLineReport turns
+#   them into Inspect's paragraphLines.
+# - A Fill plan (Read-Plan).
 Set-StrictMode -Version Latest
+
+function Read-Plan([string]$Path) {
+    # A Fill plan from JSON, checked before Hancom starts; throws with the first problem found.
+    if (-not $Path) { throw 'PlanPath is required.' }
+    $plan = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $Path).Path) | ConvertFrom-Json
+    if (-not $plan -or -not ($plan.PSObject.Properties.Name -contains 'sourceSha256') -or
+        [string]$plan.sourceSha256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'Plan requires sourceSha256 (64 hex characters).' }
+    if (-not ($plan.PSObject.Properties.Name -contains 'fields') -or $plan.fields -isnot [Array] -or $plan.fields.Count -eq 0) {
+        throw 'Plan requires a nonempty fields array.'
+    }
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach ($entry in $plan.fields) {
+        foreach ($key in @('name','expected','text')) {
+            if (-not ($entry.PSObject.Properties.Name -contains $key) -or $entry.$key -isnot [string]) { throw "Each field requires string $key." }
+            if ($entry.$key.Contains([string][char]2)) { throw 'Field separator U+0002 is not allowed.' }
+        }
+        if ($entry.name -notmatch '^.+\{\{[0-9]+\}\}$' -or -not $seen.Add($entry.name)) { throw 'Use unique indexed field names, e.g. applicant{{0}}.' }
+    }
+    return $plan
+}
 
 function Get-NodePath($Node) {
     $parts = New-Object 'System.Collections.Generic.List[string]'
@@ -58,12 +79,27 @@ function Get-HwpBodyParagraphText($Xml) {
     return @(foreach ($p in $Xml.SelectNodes('/HWPML/BODY/SECTION/P')) { -join @($p.SelectNodes('./TEXT/CHAR') | ForEach-Object { $_.InnerText }) })
 }
 
-function Get-HwpLineSummary([string[]]$Lines) {
-    # lineCount, lastLineRatio (last line width / widest line, by Get-HwpTextWidth; null for one line) and lastLine.
-    $widths = @(foreach ($line in $Lines) { Get-HwpTextWidth $line.TrimEnd() })
-    $widest = 0.0; foreach ($w in $widths) { if ($w -gt $widest) { $widest = $w } }
-    $ratio = if ($Lines.Count -ge 2 -and $widest -gt 0) { [Math]::Round($widths[$widths.Count - 1] / $widest, 3) } else { $null }
-    return [ordered]@{ lineCount = $Lines.Count; lastLineRatio = $ratio; lastLine = $(if ($Lines.Count) { $Lines[$Lines.Count - 1] } else { '' }) }
+function Get-HwpParagraphLineReport([string[]]$BodyText, $Layout, [scriptblock]$MeasureCaret) {
+    # Inspect's paragraphLines: for each body paragraph with text (index = COM paragraph number in list 0),
+    # its line summary (Get-HwpLineSummary) with source 'hwpx', from $Layout (Read-HwpxParagraphLines). A
+    # paragraph whose layout has lines = $null (an element with unverified positions) is measured by
+    # & $MeasureCaret <para>, which returns that paragraph's line texts, and has source 'caret'. If $Layout does
+    # not agree with $BodyText (paragraph count or any paragraph's text), every paragraph is measured that way
+    # and Agrees is $false. Returns Agrees and Lines.
+    $agrees = ($null -ne $Layout -and $Layout.Count -eq $BodyText.Count)
+    for ($i = 0; $agrees -and $i -lt $Layout.Count; $i++) { $agrees = ($Layout[$i].text -ceq $BodyText[$i]) }
+    $lines = for ($para = 0; $para -lt $BodyText.Count; $para++) {
+        $paraText = $BodyText[$para]
+        if (-not $paraText.Trim()) { continue }
+        if ($agrees -and $null -ne $Layout[$para].lines) {
+            $summary = Get-HwpLineSummary $Layout[$para].lines; $lineSource = 'hwpx'
+        } else {
+            $summary = Get-HwpLineSummary @(& $MeasureCaret $para); $lineSource = 'caret'
+        }
+        [ordered]@{para=$para; start=$paraText.Substring(0, [Math]::Min(30, $paraText.Length)); lineCount=$summary.lineCount;
+            lastLineRatio=$summary.lastLineRatio; lastLine=$summary.lastLine; source=$lineSource}
+    }
+    return [pscustomobject]@{ Agrees = $agrees; Lines = @($lines) }
 }
 
 function Read-HwpxParagraphLines([string]$Path) {

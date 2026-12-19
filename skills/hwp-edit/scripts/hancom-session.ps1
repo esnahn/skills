@@ -68,8 +68,9 @@ namespace HwpEdit {
 '@
 }
 
-function Get-HwpAutomationServer {
-    # Hwp.exe from Hancom's automation class registration (security-module.md, Hancom COM registration).
+function Find-HwpAutomationServer {
+    # Hwp.exe from Hancom's automation class registration (security-module.md, Hancom COM registration), in
+    # either registry view; $null when neither names an existing file. Read-only; setup -Mode Check uses it too.
     foreach ($view in 'WOW6432Node\CLSID','CLSID') {
         $key = [Microsoft.Win32.Registry]::ClassesRoot.OpenSubKey("$view\{2291CF00-64A1-4877-A9B4-68CFE89612D6}\LocalServer32", $false)
         if ($null -eq $key) { continue }
@@ -77,7 +78,13 @@ function Get-HwpAutomationServer {
         $path = if ($command -match '^\s*"([^"]+)"') { $Matches[1] } else { ($command -replace '\s+[-/]\S+.*$', '').Trim() }
         if ($path -and [IO.File]::Exists($path)) { return $path }
     }
-    throw 'Hancom automation COM is not registered (HWPFrame.HwpObject); see security-module.md, Hancom COM registration.'
+    return $null
+}
+
+function Get-HwpAutomationServer {
+    $path = Find-HwpAutomationServer
+    if (-not $path) { throw 'Hancom automation COM is not registered (HWPFrame.HwpObject); see security-module.md, Hancom COM registration.' }
+    return $path
 }
 
 function Assert-HwpAutomationHost {

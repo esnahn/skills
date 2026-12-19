@@ -25,10 +25,7 @@ function Invoke-HwpProbe {
     $set.TextColor = 0x00ECE3E3
     $returned = $Hwp.HAction.Execute('CharShape', $set.HSet)
 
-    $insert = $Hwp.HParameterSet.HInsertText
-    $Hwp.HAction.GetDefault('InsertText', $insert.HSet) | Out-Null
-    $insert.Text = 'sample'
-    $Hwp.HAction.Execute('InsertText', $insert.HSet) | Out-Null
+    Add-HwpText $Hwp 'sample'
 
     $xml = Read-HwpXmlDocument $Hwp
     $text = @($xml.SelectNodes('//BODY//TEXT') | Where-Object { $_.InnerText -ceq 'sample' })[0]

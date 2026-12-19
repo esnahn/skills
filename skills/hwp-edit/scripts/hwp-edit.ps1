@@ -32,24 +32,6 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'hwp-reading.ps1')
 . (Join-Path $PSScriptRoot 'task-lint.ps1')
 
-function Read-Plan([string]$Path) {
-    if (-not $Path) { throw 'PlanPath is required.' }
-    $plan = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $Path).Path) | ConvertFrom-Json
-    if (-not $plan -or -not ($plan.PSObject.Properties.Name -contains 'sourceSha256') -or
-        [string]$plan.sourceSha256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'Plan requires sourceSha256 (64 hex characters).' }
-    if (-not ($plan.PSObject.Properties.Name -contains 'fields') -or $plan.fields -isnot [Array] -or $plan.fields.Count -eq 0) {
-        throw 'Plan requires a nonempty fields array.'
-    }
-    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-    foreach ($entry in $plan.fields) {
-        foreach ($key in @('name','expected','text')) {
-            if (-not ($entry.PSObject.Properties.Name -contains $key) -or $entry.$key -isnot [string]) { throw "Each field requires string $key." }
-            if ($entry.$key.Contains([string][char]2)) { throw 'Field separator U+0002 is not allowed.' }
-        }
-        if ($entry.name -notmatch '^.+\{\{[0-9]+\}\}$' -or -not $seen.Add($entry.name)) { throw 'Use unique indexed field names, e.g. applicant{{0}}.' }
-    }
-    return $plan
-}
 function Normalize-Text([string]$Text) { return $Text.Replace("`r`n", "`n").Replace("`r", "`n") }
 function Get-FieldValue($Hwp, [string]$Name) {
     # GetFieldText terminates fields with U+0002 on some versions.
@@ -144,8 +126,8 @@ if ($Mode -eq 'Fill' -and $sourceHash -ine $plan.sourceSha256) { throw 'Plan sou
 # The work for each mode. Edit and Fill keep what they record before the edit in $runnerState for their
 # Verify, which runs after save and reopen.
 $work = $null; $verify = $null; $runnerState = @{}
-# Inspect's HWPX copy for laid-out lines (Save-HwpxLayoutCopy), deleted after the run.
-$layoutCopy = Join-Path $output ('.layout-' + [guid]::NewGuid().ToString('N') + '.hwpx')
+# Inspect's HWPX copy for laid-out lines (Save-HwpxLayoutCopy), in its output folder; deleted after the run.
+$layoutCopy = if ($Mode -eq 'Inspect') { Join-Path $output ('.layout-' + [guid]::NewGuid().ToString('N') + '.hwpx') } else { $null }
 switch ($Mode) {
     'Inspect' {
         $work = {
@@ -157,34 +139,24 @@ switch ($Mode) {
             }
             $tables = Get-HwpTableInventory $xml
             # Laid-out lines of each body paragraph with text: a lastLineRatio of 0.3 or less marks a short last line.
-            # Read from a HWPX copy Hancom saves now (hwp-reading.ps1); a paragraph holding an element whose
-            # positions are unverified, or every paragraph if the copy disagrees with the HWPML, is measured with
-            # the caret instead (Measure-HwpParagraphLines), as 'source' says. Paragraphs in table cells are not measured.
+            # Read from a HWPX copy Hancom saves now (Get-HwpParagraphLineReport, hwp-reading.ps1); where that
+            # cannot be trusted, the caret measures instead (Measure-HwpParagraphLines), as 'source' says.
+            # Paragraphs in table cells are not measured.
             $bodyText = Get-HwpBodyParagraphText $xml
             Save-HwpxLayoutCopy $Hwp $layoutCopy
             $layout = Read-HwpxParagraphLines $layoutCopy
-            $agrees = ($layout.Count -eq $bodyText.Count)
-            for ($i = 0; $agrees -and $i -lt $layout.Count; $i++) { $agrees = ($layout[$i].text -ceq $bodyText[$i]) }
-            if (-not $agrees) {
+            $caret = @{ Ready = $false }
+            $report = Get-HwpParagraphLineReport $bodyText $layout {
+                param($para)
+                # Long documents lay out later pages lazily until the caret has visited the end.
+                if (-not $caret.Ready) { $Hwp.HAction.Run('MoveDocEnd') | Out-Null; $caret.Ready = $true }
+                @((Measure-HwpParagraphLines $Hwp $para).lines | ForEach-Object { $_.text })
+            }
+            if (-not $report.Agrees) {
                 [Console]::Error.WriteLine("Warning: the HWPX copy's body paragraphs ($($layout.Count)) differ from the HWPML's ($($bodyText.Count)); measuring every paragraph with the caret.")
             }
-            $caretReady = $false
-            $lineReport = for ($para = 0; $para -lt $bodyText.Count; $para++) {
-                $paraText = $bodyText[$para]
-                if (-not $paraText.Trim()) { continue }
-                if ($agrees -and $null -ne $layout[$para].lines) {
-                    $summary = Get-HwpLineSummary $layout[$para].lines; $lineSource = 'hwpx'
-                } else {
-                    # Long documents lay out later pages lazily until the caret has visited the end.
-                    if (-not $caretReady) { $Hwp.HAction.Run('MoveDocEnd') | Out-Null; $caretReady = $true }
-                    $measure = Measure-HwpParagraphLines $Hwp $para
-                    $summary = Get-HwpLineSummary @($measure.lines | ForEach-Object { $_.text }); $lineSource = 'caret'
-                }
-                [ordered]@{para=$para; start=$paraText.Substring(0, [Math]::Min(30, $paraText.Length)); lineCount=$summary.lineCount;
-                    lastLineRatio=$summary.lastLineRatio; lastLine=$summary.lastLine; source=$lineSource}
-            }
             # A pscustomobject, so the XmlDocument inside is not enumerated on output.
-            [pscustomobject]@{ Xml = $xml; Text = $text; Pages = [int]$Hwp.PageCount; Fields = @($fields); Tables = @($tables); Lines = @($lineReport) }
+            [pscustomobject]@{ Xml = $xml; Text = $text; Pages = [int]$Hwp.PageCount; Fields = @($fields); Tables = @($tables); Lines = $report.Lines }
         }
     }
     'Render' {
@@ -248,7 +220,7 @@ if ($null -ne $verify) { $runArguments.Verify = $verify; $runArguments.PublishPa
 else { $runArguments.WorkFolder = [IO.Directory]::CreateDirectory($output).FullName }
 # Hancom holds the HWPX copy until the run ends (it then clears or quits), so it is deleted only here.
 try { $run = Invoke-HwpRun @runArguments }
-finally { if ([IO.File]::Exists($layoutCopy)) { Remove-Item -LiteralPath $layoutCopy } }
+finally { if ($layoutCopy -and [IO.File]::Exists($layoutCopy)) { Remove-Item -LiteralPath $layoutCopy } }
 if (-not $run.Ok) {
     # Where the first error arose (a task script line, say); the failure itself says what happened to the run.
     if ($run.Detail) { [Console]::Error.WriteLine($run.Detail) }
