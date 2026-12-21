@@ -156,6 +156,16 @@ function Test-OwnedHwpAlive($Owner) {
 }
 
 function Start-OwnedHwp {
+    # One start at a time across all runners, whichever agent session runs them. COM connects a new object
+    # to whichever Hancom has registered its class, so two runners starting at once can each get the
+    # other's Hancom, and each would count the other's process among its own (Extra) and stop it. Waiting
+    # here does not count against the run's timeout: the run watchdog starts once Hancom is ours.
+    $lock = Enter-HwpLock 'HwpEditStartHancom' 300 'Hancom start'
+    try { return (Start-OwnedHwpAlone) } finally { Exit-HwpLock $lock }
+}
+
+function Start-OwnedHwpAlone {
+    # Start-OwnedHwp under its lock.
     $before = Get-HwpProcessTable
     $rotBefore = @([HwpEdit.Rot]::Names())
     # When COM itself launches Hancom, Hancom activates its (hidden) window and takes the focus from the
@@ -206,7 +216,6 @@ function Start-OwnedHwp {
             Hwp = $hwp
             ProcessId = [int]$processId
             StartTime = $process.StartTime.ToFileTimeUtc()
-            Preexisting = @($before.Keys)
             Extra = $extra
             Executable = $executable
             Build = $(if ($build) { $build } else { 'unknown' })
@@ -296,17 +305,25 @@ function Stop-OwnedHwp($Owner, [switch]$ClearDocument) {
     }
 }
 
-function Enter-HwpKeptHancomLock {
-    # Serializes taking a kept Hancom (Use-KeptHwp) against its idle watchdog ending it (hwp-watchdog.ps1).
-    $mutex = [Threading.Mutex]::new($false, 'Local\HwpEditKeptHancom')
-    try { if (-not $mutex.WaitOne(60000)) { $mutex.Dispose(); throw 'Timed out waiting for the kept-Hancom lock.' } }
+function Enter-HwpLock([string]$Name, [int]$Seconds, [string]$What) {
+    # A named mutex of this desktop session, shared by every runner of every agent session. An abandoned
+    # one (its holder died) is acquired all the same.
+    $mutex = [Threading.Mutex]::new($false, "Local\$Name")
+    try { if (-not $mutex.WaitOne($Seconds * 1000)) { $mutex.Dispose(); throw "Timed out after $Seconds s waiting for the $What lock." } }
     catch [Threading.AbandonedMutexException] { }
     return $mutex
 }
 
-function Exit-HwpKeptHancomLock($Mutex) {
+function Exit-HwpLock($Mutex) {
     if ($null -ne $Mutex) { $Mutex.ReleaseMutex(); $Mutex.Dispose() }
 }
+
+function Enter-HwpKeptHancomLock {
+    # Serializes taking a kept Hancom (Use-KeptHwp) against its idle watchdog ending it (hwp-watchdog.ps1).
+    return (Enter-HwpLock 'HwpEditKeptHancom' 60 'kept-Hancom')
+}
+
+function Exit-HwpKeptHancomLock($Mutex) { Exit-HwpLock $Mutex }
 
 function Get-HwpObjectProcessId($Hwp) {
     $handle = [IntPtr][long]$Hwp.XHwpWindows.Active_XHwpWindow.WindowHandle
@@ -360,7 +377,7 @@ function Use-KeptHwp {
             $build = if ($executable) { [string](Get-Item -LiteralPath $executable).VersionInfo.FileVersion } else { '' }
             return [pscustomobject]@{
                 Hwp = $hwp; ProcessId = $idle.ProcessId; StartTime = $idle.StartTime
-                Preexisting = @((Get-HwpProcessTable).Keys | Where-Object { $_ -ne $idle.ProcessId }); Extra = @()
+                Extra = @()
                 Executable = $executable; Build = $(if ($build) { $build } else { 'unknown' })
                 Reused = $true; RotName = $idle.RotName; RotBefore = @()
             }

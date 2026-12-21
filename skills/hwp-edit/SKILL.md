@@ -37,6 +37,8 @@ A file the user has open in 한글 can still be overwritten (`Copy-Item` succeed
 
 Use Windows PowerShell 7 x64 in STA and an interactive desktop session. Windows PowerShell 5.1 can be used where local execution policy permits, but was not execution-tested here. Do not change machine/user execution policies to run the skill. Where the agent's own shell writes current-user registry changes to a private copy (the Claude desktop app does), run `setup-security-module.ps1 -Mode Install` in the user's terminal, or the registration reaches neither Hancom nor later runs; the runners and probes only read the registry and run from the agent's shell.
 
+Several agent sessions may run the scripts at the same time, on different documents or the same source: each run works on its own snapshot and its own Hancom, starts of new Hancom processes take turns, and a kept Hancom goes to one run only. Give each concurrent run its own output path.
+
 Each run stops its own Hancom after `-TimeoutSeconds` (hwp-edit.ps1 900, hwp-probe.ps1 300; 0 = no limit) and fails without publishing, because a dialog Hancom raises blocks the run until someone answers it. A timeout message therefore usually means a dialog was waiting; find what raised it rather than raising the limit.
 
 ```powershell
