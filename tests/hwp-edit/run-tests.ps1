@@ -54,6 +54,36 @@ Test-That 'summary of a short last line' ($summary.lineCount -eq 2 -and $summary
 $single = Get-HwpLineSummary @('one line')
 Test-That 'summary of one line' ($single.lineCount -eq 1 -and $null -eq $single.lastLineRatio)
 
+# Numeric references of the TEXT export: one unit, a character beyond U+FFFF as two halves or whole, no character.
+Test-That 'reference to one unit' ((ConvertFrom-HwpTextReference 'a&#8226;b') -ceq "a$([char]0x2022)b")
+Test-That 'reference as two surrogate halves' ((ConvertFrom-HwpTextReference '(&#56192;&#56619;)') -ceq "($([char]::ConvertFromUtf32(0xF012B)))")
+Test-That 'reference beyond U+FFFF' ((ConvertFrom-HwpTextReference '&#128512;') -ceq [char]::ConvertFromUtf32(128512))
+Test-That 'reference to no character is kept' ((ConvertFrom-HwpTextReference '&#9999999; &#99999999999;') -ceq '&#9999999; &#99999999999;')
+
+# Tracked changes in the file (Test-HwpTrackedChange): only a deletion counts in HWPX (the fixture holds a
+# tracked insertion), and bit 14 of the FileHeader properties in HWP.
+$trackDir = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ('hwp-edit-tests-' + [Guid]::NewGuid().ToString('N')))).FullName
+try {
+    Test-That 'HWPX with an insertion only' (-not (Test-HwpTrackedChange (Join-Path $fixtures 'layout.hwpx')))
+    $deleted = Join-Path $trackDir 'deleted.hwpx'
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::Open($deleted, 'Create')
+    try {
+        $writer = [IO.StreamWriter]::new($zip.CreateEntry('Contents/section1.xml').Open())
+        $writer.Write('<hs:sec><hp:t><hp:deleteBegin Id="1" TcId="1"/>old<hp:deleteEnd Id="1" TcId="1" paraend="0"/>new</hp:t></hs:sec>'); $writer.Dispose()
+    } finally { $zip.Dispose() }
+    Test-That 'HWPX with a deletion' (Test-HwpTrackedChange $deleted)
+    foreach ($case in @(@{ Props = 0x0001; Want = $false }, @{ Props = 0x4001; Want = $true })) {
+        $bytes = [byte[]]::new(1024)
+        [Text.Encoding]::ASCII.GetBytes('HWP Document File').CopyTo($bytes, 512)
+        [BitConverter]::GetBytes([uint32]$case.Props).CopyTo($bytes, 512 + 36)
+        $path = Join-Path $trackDir "props-$($case.Props).hwp"; [IO.File]::WriteAllBytes($path, $bytes)
+        Test-That "HWP properties $($case.Props)" ((Test-HwpTrackedChange $path) -eq $case.Want)
+    }
+    $notHwp = Join-Path $trackDir 'other.hwp'; [IO.File]::WriteAllBytes($notHwp, [byte[]]::new(64))
+    Test-That 'a file with no FileHeader is refused' ($(try { [void](Test-HwpTrackedChange $notHwp); $false } catch { $true }))
+} finally { Remove-Item -LiteralPath $trackDir -Recurse -Force }
+
 # Table inventory and geometry from HWPML.
 $tables = @(Get-HwpTableInventory $xml)
 Test-That 'one table' ($tables.Count -eq 1) "$($tables.Count) tables"

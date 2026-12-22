@@ -195,8 +195,14 @@ function Import-HwpBlock($Hwp, [string]$Data, [string]$Format = 'HWPML2X') {
 }
 
 function ConvertFrom-HwpTextReference([string]$Text) {
-    # The TEXT export writes some characters as numeric references ("•" as "&#8226;"); restore them.
-    return [regex]::Replace($Text, '&#(\d+);', { param($m) [char]::ConvertFromUtf32([int]$m.Groups[1].Value) })
+    # The TEXT export writes some characters as numeric references ("•" as "&#8226;"); restore them. One
+    # beyond U+FFFF comes as its two UTF-16 halves ("&#56192;&#56619;", Hancom's own "(인)" mark), so each
+    # reference up to 65535 becomes one UTF-16 unit. A number that is no character stays as it is.
+    return [regex]::Replace($Text, '&#(\d{1,7});', {
+        param($m)
+        $code = [int]$m.Groups[1].Value
+        if ($code -le 0xFFFF) { [string][char]$code } elseif ($code -le 0x10FFFF) { [char]::ConvertFromUtf32($code) } else { $m.Value }
+    })
 }
 
 function Read-HwpXmlDocument($Hwp) {

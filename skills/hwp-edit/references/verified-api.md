@@ -49,7 +49,7 @@ When an edit relies on an action, parameter set, or COM member with no entry her
 
 Recording is done when the probe file exists, its JSON reports `ok: true` on the current build, and the entry names that build.
 
-Re-verifying on a new build (machine setup step 3): `hwp-probe.ps1 -All -OutputPath <scratch folder>` runs every probe in `scripts/probes/`; append the build to entries whose probes pass (each entry lists only the builds its probe actually ran on; nothing more is expected), and for a probe whose `failedChecks` lists a check, read its result, rewrite the entry and the check for what this build does, and note the difference by build. A failure with no `hancomBuild` happened while starting Hancom; `errorDetail` holds the position and stack trace.
+Re-verifying on a new build (machine setup step 4): `hwp-probe.ps1 -All -OutputPath <scratch folder>` runs every probe in `scripts/probes/`; append the build to entries whose probes pass (each entry lists only the builds its probe actually ran on; nothing more is expected), and for a probe whose `failedChecks` lists a check, read its result, rewrite the entry and the check for what this build does, and note the difference by build. A failure with no `hancomBuild` happened while starting Hancom; `errorDetail` holds the position and stack trace.
 
 ## Calling from PowerShell
 

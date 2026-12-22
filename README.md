@@ -21,7 +21,7 @@ Or copy a folder under `skills/` into your agent's skills directory (for example
 
 ## Requirements
 
-- **hwp-edit:** Windows, Hancom Office 한글 with COM automation, and Windows PowerShell. The skill's *Machine setup* section walks through the security module and the official Hancom API manuals; neither is bundled here.
+- **hwp-edit:** Windows, Hancom Office 한글 with COM automation, and Windows PowerShell. The skill's *Machine setup* section walks through the security module and the official Hancom API manuals; neither is bundled here. Optionally, [rhwp](https://github.com/edwardkim/rhwp) reads documents without starting Hancom; the same section installs it separately.
 - **calendar-from-text:** a calendar tool or connector in the agent's session. Without one, the skill reports the extracted event for you to add by hand.
 - **claude-browser-private-network:** Windows and the Claude desktop app. User-invoked only (`/claude-browser-private-network`).
 

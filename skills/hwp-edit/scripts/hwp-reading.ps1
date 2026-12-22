@@ -5,7 +5,34 @@
 #   from its own layout, so only a file it saved in this run is current. Get-HwpParagraphLineReport turns
 #   them into Inspect's paragraphLines.
 # - A Fill plan (Read-Plan).
+# - The document file itself, only to tell whether it holds tracked changes (Test-HwpTrackedChange, for
+#   hwp-read.ps1).
 Set-StrictMode -Version Latest
+
+function Test-HwpTrackedChange([string]$Path) {
+    # Whether the .hwp or .hwpx file $Path holds tracked changes, whose deleted text is still in the file:
+    # .hwp by bit 14 of the FileHeader stream's properties, .hwpx by a hp:deleteBegin in any section.
+    if ([IO.Path]::GetExtension($Path) -ieq '.hwpx') {
+        Add-Type -AssemblyName System.IO.Compression
+        $stream = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite, Delete')
+        try {
+            $zip = New-Object IO.Compression.ZipArchive($stream, [IO.Compression.ZipArchiveMode]::Read, $true)
+            try {
+                foreach ($entry in $zip.Entries) {
+                    if ($entry.FullName -notmatch '^Contents/section\d+\.xml$') { continue }
+                    $reader = New-Object IO.StreamReader($entry.Open(), [Text.Encoding]::UTF8)
+                    try { if ($reader.ReadToEnd().Contains('<hp:deleteBegin')) { return $true } } finally { $reader.Dispose() }
+                }
+            } finally { $zip.Dispose() }
+        } finally { $stream.Dispose() }
+        return $false
+    }
+    # The stream starts with this signature (32 bytes), then the version and the properties, 4 bytes each.
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    $at = [Text.Encoding]::GetEncoding(28591).GetString($bytes).IndexOf('HWP Document File', [StringComparison]::Ordinal)
+    if ($at -lt 0 -or $at + 40 -gt $bytes.Length) { throw "No HWP 5.0 FileHeader in $Path." }
+    return ([BitConverter]::ToUInt32($bytes, $at + 36) -band 0x4000) -ne 0
+}
 
 function Read-Plan([string]$Path) {
     # A Fill plan from JSON, checked before Hancom starts; throws with the first problem found.
